@@ -7,7 +7,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 enable_testing()
 
-# Third-party dependencies (autonomous inside tools/traceql/third_party)
+# Third-party dependencies (autonomous inside third_party/)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
@@ -24,36 +24,55 @@ target_include_directories(nlohmann_json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/t
 add_library(concurrentqueue INTERFACE)
 target_include_directories(concurrentqueue INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/concurrentqueue)
 
+# Locate LLVM/Clang headers for TraceQLIR and TraceQL plugin targets
+find_program(TRACEQL_LLVM_CONFIG NAMES llvm-config llvm-config-22 llvm-config-21 llvm-config-20 llvm-config-19 llvm-config-18)
+set(TRACEQL_LLVM_INCLUDE_DIRS "")
+if(TRACEQL_LLVM_CONFIG)
+    execute_process(
+        COMMAND ${TRACEQL_LLVM_CONFIG} --includedir
+        OUTPUT_VARIABLE TRACEQL_LLVM_INCLUDEDIR
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(TRACEQL_LLVM_INCLUDEDIR)
+        list(APPEND TRACEQL_LLVM_INCLUDE_DIRS "${TRACEQL_LLVM_INCLUDEDIR}")
+    endif()
+endif()
+
 # Common include directories for TraceQL
 set(TRACEQL_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/../..
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 
-# 1. Platform
+# 1. Base / Platform / Symbols
 add_library(TraceQLPlatform STATIC
-    platform/header_classifier.cpp
+    traceql_base/header_classifier.cpp
+    traceql_base/rule_registry.cpp
+    traceql_base/traceql_config.cpp
 )
 target_include_directories(TraceQLPlatform PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_definitions(TraceQLPlatform PUBLIC
+    TRACEQL_DEFAULT_RULES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/datasets/rules"
+)
+target_link_libraries(TraceQLPlatform PUBLIC nlohmann_json ${CMAKE_DL_LIBS})
 
-# 2. Symbols
 add_library(TraceQLSymbols STATIC
-    symbols/binary_symbol_parser.cpp
-    symbols/remote_symbol_resolver.cpp
+    traceql_base/binary_symbol_parser.cpp
+    traceql_base/remote_symbol_resolver.cpp
 )
 target_include_directories(TraceQLSymbols PUBLIC ${TRACEQL_INCLUDE_DIRS})
 
-# 3. Analysis (Behavior, DatasetLoader, Entropy, Lock, Taint, PointsTo)
+# 2. Analysis (Behavior, DatasetLoader, Entropy, Lock, Taint, PointsTo, PerfAnalyzer)
 add_library(TraceQLAnalysis STATIC
-    analysis/behavior_classifier.cpp
-    analysis/dataset_loader.cpp
-    analysis/entropy_analyzer.cpp
-    analysis/lock_analyzer.cpp
-    base/aho_corasick.cpp
-    base/fixpoint_solver.cpp
-    safety/points_to.cpp
-    safety/taint_tracker.cpp
+    traceql_analysis/behavior_classifier.cpp
+    traceql_analysis/dataset_loader.cpp
+    traceql_analysis/entropy_analyzer.cpp
+    traceql_analysis/lock_analyzer.cpp
+    traceql_analysis/perf_analyzer.cpp
+    traceql_analysis/points_to.cpp
+    traceql_analysis/taint_tracker.cpp
+    traceql_base/aho_corasick.cpp
+    traceql_base/fixpoint_solver.cpp
 )
 target_include_directories(TraceQLAnalysis PUBLIC ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(TraceQLAnalysis PUBLIC
@@ -63,10 +82,10 @@ target_link_libraries(TraceQLAnalysis PUBLIC
     yaml-cpp::yaml-cpp
 )
 
-# 4. Patterns
+# 3. Patterns & Cross-TU Aggregator
 add_library(TraceQLPatterns STATIC
-    patterns/call_pattern.cpp
-    patterns/behavior_rule_emitter.cpp
+    traceql_patterns/call_pattern.cpp
+    traceql_patterns/behavior_rule_emitter.cpp
 )
 target_include_directories(TraceQLPatterns PUBLIC ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(TraceQLPatterns PUBLIC
@@ -76,9 +95,8 @@ target_link_libraries(TraceQLPatterns PUBLIC
     yaml-cpp::yaml-cpp
 )
 
-# 5. Aggregator
 add_library(TraceQLAggregator STATIC
-    aggregator/project_aggregator.cpp
+    traceql_patterns/project_aggregator.cpp
 )
 target_include_directories(TraceQLAggregator PUBLIC ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(TraceQLAggregator PUBLIC
@@ -88,16 +106,19 @@ target_link_libraries(TraceQLAggregator PUBLIC
     nlohmann_json
 )
 
-# 6. IR Core & Pass
+# 4. IR Core & Pass
 add_library(TraceQLIRCore STATIC
-    ir/ir_asm_classifier.cpp
+    traceql_ir/ir_asm_classifier.cpp
 )
 target_include_directories(TraceQLIRCore PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_definitions(TraceQLIRCore PUBLIC
+    TRACEQL_DEFAULT_RULES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/datasets/rules"
+)
 
 add_library(TraceQLIR SHARED
-    ir/ir_pass.cpp
+    traceql_ir/ir_pass.cpp
 )
-target_include_directories(TraceQLIR PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_include_directories(TraceQLIR PUBLIC ${TRACEQL_INCLUDE_DIRS} ${TRACEQL_LLVM_INCLUDE_DIRS})
 target_link_libraries(TraceQLIR PRIVATE
     TraceQLPatterns
     TraceQLAnalysis
@@ -106,12 +127,12 @@ target_link_libraries(TraceQLIR PRIVATE
 )
 set_target_properties(TraceQLIR PROPERTIES PREFIX "")
 
-# 7. Clang Plugin
+# 5. Clang Plugin
 add_library(TraceQL SHARED
-    plugin/ast_visitor.cpp
-    plugin/clang_plugin.cpp
+    traceql_plugin/ast_visitor.cpp
+    traceql_plugin/clang_plugin.cpp
 )
-target_include_directories(TraceQL PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_include_directories(TraceQL PUBLIC ${TRACEQL_INCLUDE_DIRS} ${TRACEQL_LLVM_INCLUDE_DIRS})
 target_link_libraries(TraceQL PRIVATE
     TraceQLPlatform
     TraceQLSymbols
@@ -120,28 +141,48 @@ target_link_libraries(TraceQL PRIVATE
 )
 set_target_properties(TraceQL PROPERTIES PREFIX "")
 
-# 8. CLI Merge / Analyzer
-add_executable(traceql_merge
-    aggregator/merge_main.cpp
+# 6. Auto-Trace Zero-Alloc Runtime Bridge
+add_library(TraceQLRuntime STATIC
+    traceql_runtime/traceql_runtime.cpp
 )
-target_include_directories(traceql_merge PRIVATE ${TRACEQL_INCLUDE_DIRS})
-target_link_libraries(traceql_merge PRIVATE
+target_include_directories(TraceQLRuntime PUBLIC ${TRACEQL_INCLUDE_DIRS})
+
+option(TRACEQL_ENABLE_TRACY "Enable Tracy client backend in TraceQLRuntime" OFF)
+if(TRACEQL_ENABLE_TRACY AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tracy/CMakeLists.txt")
+    set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+    set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/tracy)
+    target_link_libraries(TraceQLRuntime PUBLIC TracyClient)
+    target_compile_definitions(TraceQLRuntime PUBLIC TRACY_ENABLE=1)
+endif()
+
+# 7. Native C++20 CLI (replaces Python ./traceql & traceql_merge)
+add_executable(traceql
+    traceql_cli/main.cpp
+    traceql_cli/cli_runner.cpp
+    traceql_cli/depfile_parser.cpp
+    traceql_cli/tu_cache.cpp
+    traceql_cli/git_diff.cpp
+)
+target_include_directories(traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
+target_link_libraries(traceql PRIVATE
     TraceQLAggregator
     TraceQLPatterns
     TraceQLAnalysis
     TraceQLPlatform
+    pthread
 )
 
-# 9. Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/googletest/CMakeLists.txt")
+# 7. Tests
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../forma/third_party/googletest/CMakeLists.txt")
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/googletest googletest)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../forma/third_party/googletest googletest)
 else()
     find_package(GTest REQUIRED)
 endif()
 
 add_executable(test_traceql
-    tests/test_traceql.cpp
+    traceql_tests/test_traceql.cpp
 )
 target_include_directories(test_traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(test_traceql PRIVATE

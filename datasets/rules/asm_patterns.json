@@ -1,0 +1,13 @@
+{
+  "syscallMnemonics": [
+    "syscall",
+    "sysenter"
+  ],
+  "antiAnalysisMnemonics": [
+    "rdtscp",
+    "rdtsc",
+    "cpuid",
+    "vmmcall",
+    "vmcall"
+  ]
+}

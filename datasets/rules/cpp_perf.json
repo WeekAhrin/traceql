@@ -1,0 +1,140 @@
+{
+  "hotScopeTokens": [
+    "::draw",
+    "::tick",
+    "::update",
+    "::render",
+    "::onevent",
+    "::paint",
+    "::layout",
+    "::submit",
+    "::flush",
+    "::dispatch",
+    "::composite",
+    "::processframe",
+    "::frame"
+  ],
+  "hotFunctionNames": [
+    "draw",
+    "tick",
+    "update",
+    "render",
+    "onevent",
+    "paint",
+    "layout",
+    "submit",
+    "dispatch",
+    "frame"
+  ],
+  "systemRawPrefixes": [
+    "llvm.",
+    "__traceql_",
+    "_ZSt",
+    "_ZNSt",
+    "_ZN9__gnu_cxx"
+  ],
+  "systemDemangledPrefixes": [
+    "std::",
+    "__gnu_cxx::",
+    "__traceql_"
+  ],
+  "traceZoneMarkers": [
+    "tracy",
+    "___tracy",
+    "ZoneScoped",
+    "TracyZone",
+    "__traceql_zone_enter",
+    "__traceql_gpu_shader_enter"
+  ],
+  "framePresentApis": [
+    "glfwSwapBuffers",
+    "SDL_GL_SwapWindow",
+    "glXSwapBuffers",
+    "eglSwapBuffers"
+  ],
+  "rules": [
+    {
+      "id": "perf/hot-path-alloc",
+      "kind": "HotAlloc",
+      "severity": "High",
+      "category": "HotPathAlloc",
+      "summary": "Hot-path heap allocation",
+      "messageTemplate": "Pre-allocate buffers or use arena/inline storage to keep hot paths allocation-free.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [
+        "_Znwm",
+        "_Znam",
+        "_ZnwmSt11align_val_t",
+        "_ZnamSt11align_val_t",
+        "_ZnwmRKSt9nothrow_t",
+        "_ZnamRKSt9nothrow_t",
+        "malloc",
+        "calloc",
+        "realloc",
+        "aligned_alloc",
+        "posix_memalign"
+      ],
+      "demangledSubstrings": [
+        "operator new",
+        "std::__throw_"
+      ],
+      "excludeSubstrings": [],
+      "backend": "*"
+    },
+    {
+      "id": "concurrency/lock-in-hot-loop",
+      "kind": "LockInLoop",
+      "severity": "High",
+      "category": "Concurrency",
+      "summary": "Mutex or lock acquisition inside loop",
+      "messageTemplate": "Hoist lock acquisition outside the loop or use lock-free/thread-local buffering to avoid contention.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [
+        "pthread_mutex_lock",
+        "pthread_rwlock_rdlock",
+        "pthread_rwlock_wrlock",
+        "AcquireSRWLockExclusive",
+        "EnterCriticalSection"
+      ],
+      "demangledSubstrings": [
+        "std::mutex::lock",
+        "std::recursive_mutex::lock",
+        "std::shared_mutex::lock",
+        "std::shared_mutex::lock_shared",
+        "std::unique_lock",
+        "std::lock_guard",
+        "std::scoped_lock",
+        "pthread_mutex_lock",
+        "pthread_rwlock_rdlock",
+        "pthread_rwlock_wrlock",
+        "AcquireSRWLockExclusive",
+        "EnterCriticalSection"
+      ],
+      "excludeSubstrings": [],
+      "backend": "*"
+    },
+    {
+      "id": "perf/associative-lookup-in-loop",
+      "kind": "AssociativeLookup",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "Associative container lookup inside loop",
+      "messageTemplate": "Consider flat/contiguous storage, pre-resolved indices, or caching lookups outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "std::map<",
+        "std::set<",
+        "std::multimap<",
+        "std::multiset<",
+        "std::unordered_map<",
+        "std::unordered_set<"
+      ],
+      "excludeSubstrings": [],
+      "backend": "*"
+    }
+  ]
+}

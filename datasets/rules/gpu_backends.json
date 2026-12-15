@@ -1,0 +1,406 @@
+{
+  "framePresentApis": [
+    "bgfx::frame",
+    "vkQueuePresentKHR",
+    "IDXGISwapChain::Present"
+  ],
+  "rules": [
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [
+        "vkCmdBindPipeline",
+        "vkCmdBindDescriptorSets",
+        "vkCmdPipelineBarrier"
+      ],
+      "demangledSubstrings": [
+        "vkCmdBindPipeline",
+        "vkCmdBindDescriptorSets",
+        "vkCmdPipelineBarrier"
+      ],
+      "excludeSubstrings": [],
+      "backend": "vulkan"
+    },
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "ID3D12GraphicsCommandList::SetPipelineState",
+        "ID3D12GraphicsCommandList::ResourceBarrier"
+      ],
+      "excludeSubstrings": [],
+      "backend": "d3d12"
+    },
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "ID3D11DeviceContext::PSSetShader",
+        "ID3D11DeviceContext::VSSetShader",
+        "ID3D11DeviceContext::CSSetShader",
+        "ID3D11DeviceContext::OMSetRenderTargets"
+      ],
+      "excludeSubstrings": [],
+      "backend": "d3d11"
+    },
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "MTLRenderCommandEncoder::setRenderPipelineState",
+        "MTL::RenderCommandEncoder::setRenderPipelineState"
+      ],
+      "excludeSubstrings": [],
+      "backend": "metal"
+    },
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [
+        "glUseProgram",
+        "glBindFramebuffer",
+        "glBindTexture"
+      ],
+      "demangledSubstrings": [
+        "glUseProgram",
+        "glBindFramebuffer",
+        "glBindTexture"
+      ],
+      "excludeSubstrings": [],
+      "backend": "opengl"
+    },
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "bgfx::setViewFrameBuffer",
+        "bgfx::setTexture",
+        "bgfx::setProgram",
+        "bgfx::setState"
+      ],
+      "excludeSubstrings": [],
+      "backend": "bgfx"
+    },
+    {
+      "id": "gpu/state-churn",
+      "kind": "GpuStateChurn",
+      "severity": "Medium",
+      "category": "L1L3Locality",
+      "summary": "GPU render-target, pipeline, or texture state churn in loop",
+      "messageTemplate": "Batch draw calls and sort submissions by render target, pipeline, and texture state outside the inner loop.",
+      "requireLoop": true,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [],
+      "excludeSubstrings": [],
+      "backend": "*"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [
+        "vkDeviceWaitIdle",
+        "vkQueueWaitIdle",
+        "vkWaitForFences"
+      ],
+      "demangledSubstrings": [
+        "vkDeviceWaitIdle",
+        "vkQueueWaitIdle",
+        "vkWaitForFences"
+      ],
+      "excludeSubstrings": [],
+      "backend": "vulkan"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "ID3D12CommandQueue::Wait",
+        "ID3D12CommandQueue::Signal"
+      ],
+      "excludeSubstrings": [],
+      "backend": "d3d12"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "ID3D11DeviceContext::Flush",
+        "ID3D11DeviceContext::Map"
+      ],
+      "excludeSubstrings": [],
+      "backend": "d3d11"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "MTLCommandBuffer::waitUntilCompleted",
+        "MTL::CommandBuffer::waitUntilCompleted"
+      ],
+      "excludeSubstrings": [],
+      "backend": "metal"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [
+        "glFinish",
+        "glReadPixels"
+      ],
+      "demangledSubstrings": [
+        "glFinish",
+        "glReadPixels"
+      ],
+      "excludeSubstrings": [],
+      "backend": "opengl"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "bgfx::frame"
+      ],
+      "excludeSubstrings": [],
+      "backend": "bgfx"
+    },
+    {
+      "id": "gpu/sync-stall",
+      "kind": "GpuSyncStall",
+      "severity": "High",
+      "category": "L1L3Locality",
+      "summary": "Synchronous GPU stall in hot path",
+      "messageTemplate": "Avoid synchronous GPU waits in hot paths; use fences/async readbacks and submit once per frame.",
+      "requireLoop": false,
+      "requireHotOrLoop": true,
+      "rawExact": [],
+      "demangledSubstrings": [],
+      "excludeSubstrings": [],
+      "backend": "*"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [
+        "vkCmdDraw",
+        "vkCmdDrawIndexed",
+        "vkCmdDrawIndirect",
+        "vkCmdDrawIndexedIndirect",
+        "vkCmdDispatch",
+        "vkCmdDispatchIndirect"
+      ],
+      "demangledSubstrings": [
+        "vkCmdDraw",
+        "vkCmdDrawIndexed",
+        "vkCmdDrawIndirect",
+        "vkCmdDrawIndexedIndirect",
+        "vkCmdDispatch",
+        "vkCmdDispatchIndirect"
+      ],
+      "excludeSubstrings": [],
+      "backend": "vulkan"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "ID3D12GraphicsCommandList::DrawInstanced",
+        "ID3D12GraphicsCommandList::DrawIndexedInstanced",
+        "ID3D12GraphicsCommandList::Dispatch",
+        "ID3D12GraphicsCommandList::ExecuteIndirect"
+      ],
+      "excludeSubstrings": [],
+      "backend": "d3d12"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "ID3D11DeviceContext::Draw",
+        "ID3D11DeviceContext::DrawIndexed",
+        "ID3D11DeviceContext::DrawInstanced",
+        "ID3D11DeviceContext::Dispatch"
+      ],
+      "excludeSubstrings": [],
+      "backend": "d3d11"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "MTLRenderCommandEncoder::drawPrimitives",
+        "MTLRenderCommandEncoder::drawIndexedPrimitives",
+        "MTLComputeCommandEncoder::dispatchThreadgroups",
+        "MTL::RenderCommandEncoder::drawPrimitives",
+        "MTL::RenderCommandEncoder::drawIndexedPrimitives",
+        "MTL::ComputeCommandEncoder::dispatchThreadgroups"
+      ],
+      "excludeSubstrings": [],
+      "backend": "metal"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [
+        "glDrawArrays",
+        "glDrawElements",
+        "glDrawArraysInstanced",
+        "glDrawElementsInstanced",
+        "glDispatchCompute"
+      ],
+      "demangledSubstrings": [
+        "glDrawArrays",
+        "glDrawElements",
+        "glDrawArraysInstanced",
+        "glDrawElementsInstanced",
+        "glDispatchCompute"
+      ],
+      "excludeSubstrings": [],
+      "backend": "opengl"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [
+        "bgfx::submit",
+        "bgfx::dispatch"
+      ],
+      "excludeSubstrings": [],
+      "backend": "bgfx"
+    },
+    {
+      "id": "gpu/shader-submit",
+      "kind": "GpuShaderSubmit",
+      "severity": "Info",
+      "category": "L1L3Locality",
+      "summary": "GPU shader/draw submission",
+      "messageTemplate": "Batch draw/dispatch submissions where possible to minimize driver and GPU command overhead.",
+      "requireLoop": false,
+      "requireHotOrLoop": false,
+      "rawExact": [],
+      "demangledSubstrings": [],
+      "excludeSubstrings": [],
+      "backend": "*"
+    }
+  ]
+}
