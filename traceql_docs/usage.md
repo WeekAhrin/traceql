@@ -14,7 +14,7 @@ Use [`traceql`](../traceql_cli) against any C or C++ project that generates `com
   --behavior-format sarif
 ```
 
-Add `--with-ir` to run [`TraceQLIR.so`](../traceql_ir/ir_pass.cpp) at `-O2` alongside the AST pass:
+Add `--with-ir` to run [`TraceQLIR.so`](../traceql_ir/ir_pass.cpp) alongside the AST pass (supports `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`; preserves the TU's `-O*` flag or defaults to `-O2`):
 
 ```bash
 ./traceql \
@@ -39,7 +39,7 @@ Add `--with-ir` to run [`TraceQLIR.so`](../traceql_ir/ir_pass.cpp) at `-O2` alon
 | `--config PATH` | Auto-discover | Path to `.traceql.json` configuration file |
 | `--cache-dir DIR` | `.traceql/cache` | Incremental TU cache directory |
 | `--no-cache` | Off | Ignore existing cache and re-analyze all TUs |
-| `--with-ir` | Off | Also run `TraceQLIR.so` pass at `-O2` |
+| `--with-ir` | Off | Also run `TraceQLIR.so` pass (preserves `-O*`, default `-O2`) |
 | `--auto-trace` | Off | Enable `-mllvm -traceql-auto-trace` (with `--with-ir`) |
 | `--filter REGEX` | Empty | Regex to include only matching TU file paths |
 | `--exclude REGEX` | Empty | Regex to exclude matching TU file paths |

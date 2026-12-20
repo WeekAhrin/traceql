@@ -4,7 +4,7 @@ C++20/23/26 static, LLVM IR, and runtime profiler for performance, GPU telemetry
 
 ## Capabilities
 
-- **Performance & hardware profiling:** `-O2` L1/L3 locality, struct padding/64B cache-line splits, pointer-chasing, branch predictability, hot-path allocations, and LBR `perf2bolt` / `llvm-bolt` optimization (`--bolt`).
+- **Performance & hardware profiling:** `-O0`–`-O3`/`-Os`/`-Oz` IR analysis for L1/L3 locality, struct padding/64B cache-line splits, pointer-chasing, branch predictability, hot-path allocations, and LBR `perf2bolt` / `llvm-bolt` optimization (`--bolt`).
 - **Automatic CPU & GPU instrumentation:** `-traceql-auto-trace` and `-traceql-auto-gpu` LLVM pass hooks paired with zero-alloc `TraceQLRuntime`, hardware PMU counters, multi-backend GPU telemetry (`vulkan`, `d3d11`, `d3d12`, `metal`, `opengl`, `bgfx`), and optional Tracy client bridging.
 - **Security & concurrency analysis:** points-to & 1-CFA taint tracking, entropy checks, lock-order analysis, inline-asm/`inttoptr` checks, and MITRE/Sigma/SARIF export.
 - **Incremental & CI-ready:** SHA-256 + `.d` depfile caching in `.traceql/cache`, `--diff-base` PR filtering, `--min-score` gates, `--compare` regression diffs, and `--emit-patch` FixIt patches.
@@ -36,7 +36,7 @@ ctest --test-dir build --output-on-failure
 ## Quick Usage
 
 ```bash
-# Analyze a project from compile_commands.json (AST + -O2 LLVM IR + Program Score Report + FixIt patch)
+# Analyze a project from compile_commands.json (AST + LLVM IR preserving -O*, Program Score Report + FixIt patch)
 ./build/traceql \
   --compile-commands /path/to/compile_commands.json \
   --with-ir \

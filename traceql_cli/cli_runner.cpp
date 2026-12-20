@@ -350,7 +350,7 @@ namespace traceql {
                   << "  --config <path>                        Path to .traceql.json configuration file\n"
                   << "  --cache-dir <dir>                      Incremental TU cache directory (default: .traceql/cache)\n"
                   << "  --no-cache                             Ignore existing cache and re-analyze all TUs\n"
-                  << "  --with-ir                              Also run TraceQLIR.so pass at -O2\n"
+                  << "  --with-ir                              Also run TraceQLIR.so pass (preserves -O*, default -O2)\n"
                   << "  --auto-trace                           Enable -mllvm -traceql-auto-trace (with --with-ir)\n"
                   << "  --filter <regex>                       Regex to include only matching TU file paths\n"
                   << "  --exclude <regex>                      Regex to exclude matching TU file paths\n"
@@ -930,9 +930,19 @@ namespace traceql {
                     if (opts.with_ir) {
                         const std::filesystem::path obj_tmp = cache.tuDir() / (key + ".o");
                         std::vector<std::string> ir_cmd = base_args;
+                        bool has_opt_flag = false;
+                        for (const auto &arg : base_args) {
+                            if (arg == "-O" || arg == "-O0" || arg == "-O1" || arg == "-O2" || arg == "-O3" ||
+                                arg == "-Os" || arg == "-Oz" || arg == "-Og" || arg == "-Ofast") {
+                                has_opt_flag = true;
+                                break;
+                            }
+                        }
+                        if (!has_opt_flag) {
+                            ir_cmd.emplace_back("-O2");
+                        }
                         ir_cmd.insert(ir_cmd.end(),
                                       {
-                                          "-O2",
                                           "-g",
                                           "-w",
                                           "-c",
