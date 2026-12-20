@@ -348,7 +348,7 @@ namespace traceql {
                   << "Analysis & Cache Options:\n"
                   << "  --build-dir <dir>                      TraceQL build directory containing TraceQL.so\n"
                   << "  --config <path>                        Path to .traceql.json configuration file\n"
-                  << "  --cache-dir <dir>                      Incremental TU cache directory (default: .traceql_cache)\n"
+                  << "  --cache-dir <dir>                      Incremental TU cache directory (default: .traceql/cache)\n"
                   << "  --no-cache                             Ignore existing cache and re-analyze all TUs\n"
                   << "  --with-ir                              Also run TraceQLIR.so pass at -O2\n"
                   << "  --auto-trace                           Enable -mllvm -traceql-auto-trace (with --with-ir)\n"

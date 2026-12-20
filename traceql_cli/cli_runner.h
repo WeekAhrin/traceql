@@ -10,7 +10,7 @@ namespace traceql {
     struct CliOptions {
         std::string compile_commands;
         std::string build_dir;
-        std::string cache_dir = ".traceql_cache";
+        std::string cache_dir = ".traceql/cache";
         bool no_cache = false;
         bool with_ir = false;
         bool auto_trace = false;

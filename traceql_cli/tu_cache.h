@@ -10,14 +10,14 @@
 
 namespace traceql {
 
-    /// @brief Per-dependency metadata stored in `.traceql_cache/manifest.json`.
+    /// @brief Per-dependency metadata stored in `.traceql/cache/manifest.json`.
     struct TuDepStamp {
         std::string sha256;
         uint64_t size{0};
         int64_t mtime_ns{0};
     };
 
-    /// @brief Cached per-TU analysis entry in `.traceql_cache/manifest.json`.
+    /// @brief Cached per-TU analysis entry in `.traceql/cache/manifest.json`.
     struct TuCacheEntry {
         std::string key;
         std::string source_file;
@@ -28,15 +28,15 @@ namespace traceql {
         std::unordered_map<std::string, TuDepStamp> deps;
     };
 
-    /// @brief Dependency-aware incremental TU cache backed by `.traceql_cache/manifest.json`.
+    /// @brief Dependency-aware incremental TU cache backed by `.traceql/cache/manifest.json`.
     class TuCache {
       public:
         explicit TuCache(std::filesystem::path cache_dir);
 
-        /// @brief Loads `.traceql_cache/manifest.json` if present.
+        /// @brief Loads `.traceql/cache/manifest.json` if present.
         bool load();
 
-        /// @brief Persists `.traceql_cache/manifest.json` to disk.
+        /// @brief Persists `.traceql/cache/manifest.json` to disk.
         bool save() const;
 
         /// @brief Returns the directory where per-TU `.ast.json`, `.ir.json`, and `.d` files live.

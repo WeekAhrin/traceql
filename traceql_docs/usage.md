@@ -37,7 +37,7 @@ Add `--with-ir` to run [`TraceQLIR.so`](../ir/ir_pass.cpp) at `-O2` alongside th
 | `--bolt-args ARGS` | Empty | Quoted arguments passed to `<binary>` during `perf` profiling |
 | `--build-dir DIR` | `build` | TraceQL build directory containing `TraceQL.so` and `TraceQLIR.so` |
 | `--config PATH` | Auto-discover | Path to `.traceql.json` configuration file |
-| `--cache-dir DIR` | `.traceql_cache` | Incremental TU cache directory |
+| `--cache-dir DIR` | `.traceql/cache` | Incremental TU cache directory |
 | `--no-cache` | Off | Ignore existing cache and re-analyze all TUs |
 | `--with-ir` | Off | Also run `TraceQLIR.so` pass at `-O2` |
 | `--auto-trace` | Off | Enable `-mllvm -traceql-auto-trace` (with `--with-ir`) |
