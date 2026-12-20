@@ -4,7 +4,7 @@ TraceQL can scan an entire project from `compile_commands.json`, run inside indi
 
 ## Incremental project scan
 
-Use [`traceql`](../traceql) against any C or C++ project that generates `compile_commands.json`:
+Use [`traceql`](../traceql_cli) against any C or C++ project that generates `compile_commands.json`:
 
 ```bash
 ./traceql \
@@ -14,7 +14,7 @@ Use [`traceql`](../traceql) against any C or C++ project that generates `compile
   --behavior-format sarif
 ```
 
-Add `--with-ir` to run [`TraceQLIR.so`](../ir/ir_pass.cpp) at `-O2` alongside the AST pass:
+Add `--with-ir` to run [`TraceQLIR.so`](../traceql_ir/ir_pass.cpp) at `-O2` alongside the AST pass:
 
 ```bash
 ./traceql \
