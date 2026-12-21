@@ -215,6 +215,57 @@ namespace traceql {
             readDouble(doc, "weightInfo", out.weight_info);
         }
 
+        void readProfiles(const nlohmann::json &doc, std::unordered_map<std::string, ProfileOverride> &out) {
+            out.clear();
+            if (!doc.contains("profiles") || !doc["profiles"].is_object()) {
+                return;
+            }
+            const auto &profiles_obj = doc["profiles"];
+            for (auto it = profiles_obj.begin(); it != profiles_obj.end(); ++it) {
+                if (!it.value().is_object()) {
+                    continue;
+                }
+                const auto &p = it.value();
+                ProfileOverride ov;
+                if (p.contains("autoTrace") && p["autoTrace"].is_boolean()) {
+                    ov.auto_trace = p["autoTrace"].get<bool>();
+                } else if (p.contains("auto_trace") && p["auto_trace"].is_boolean()) {
+                    ov.auto_trace = p["auto_trace"].get<bool>();
+                }
+                if (p.contains("autoGpu") && p["autoGpu"].is_boolean()) {
+                    ov.auto_gpu = p["autoGpu"].get<bool>();
+                } else if (p.contains("auto_gpu") && p["auto_gpu"].is_boolean()) {
+                    ov.auto_gpu = p["auto_gpu"].get<bool>();
+                }
+                if (p.contains("warningsAsErrors") && p["warningsAsErrors"].is_boolean()) {
+                    ov.warnings_as_errors = p["warningsAsErrors"].get<bool>();
+                } else if (p.contains("warnings_as_errors") && p["warnings_as_errors"].is_boolean()) {
+                    ov.warnings_as_errors = p["warnings_as_errors"].get<bool>();
+                }
+                if (p.contains("failOn") && p["failOn"].is_string()) {
+                    ov.fail_on = toLowerAscii(p["failOn"].get<std::string>());
+                } else if (p.contains("fail_on") && p["fail_on"].is_string()) {
+                    ov.fail_on = toLowerAscii(p["fail_on"].get<std::string>());
+                }
+                readStringArray(p, "error_rules", ov.error_rules);
+                readStringArray(p, "errorRules", ov.error_rules);
+                readStringArray(p, "enabled_domains", ov.enabled_domains);
+                readStringArray(p, "enabledDomains", ov.enabled_domains);
+                readStringArray(p, "domains", ov.enabled_domains);
+                for (std::string &d : ov.enabled_domains) {
+                    d = toLowerAscii(d);
+                }
+                if (p.contains("rules") && p["rules"].is_object()) {
+                    for (auto rit = p["rules"].begin(); rit != p["rules"].end(); ++rit) {
+                        if (rit.value().is_string()) {
+                            ov.rule_severities[rit.key()] = toLowerAscii(rit.value().get<std::string>());
+                        }
+                    }
+                }
+                out[toLowerAscii(it.key())] = std::move(ov);
+            }
+        }
+
         void readTargetString(const nlohmann::json &doc, const char *key, std::string &out) {
             if (!doc.contains(key)) {
                 return;
@@ -467,7 +518,43 @@ namespace traceql {
         }
         readCustomRules(doc, "custom_rules", custom_rules);
         readCustomRules(doc, "customRules", custom_rules);
+        readProfiles(doc, profiles);
 
+        return true;
+    }
+
+    bool TraceqlConfig::applyProfile(std::string_view profile_name) {
+        if (profile_name.empty()) {
+            return false;
+        }
+        const auto it = profiles.find(toLowerAscii(profile_name));
+        if (it == profiles.end()) {
+            return false;
+        }
+        const ProfileOverride &ov = it->second;
+        if (ov.auto_trace.has_value()) {
+            auto_trace = *ov.auto_trace;
+        }
+        if (ov.auto_gpu.has_value()) {
+            auto_gpu = *ov.auto_gpu;
+        }
+        if (ov.warnings_as_errors.has_value()) {
+            warnings_as_errors = *ov.warnings_as_errors;
+        }
+        if (ov.fail_on.has_value()) {
+            fail_on = ov.fail_on->empty() ? std::string("error") : toLowerAscii(*ov.fail_on);
+        }
+        for (const std::string &pat : ov.error_rules) {
+            if (!pat.empty()) {
+                error_rules.push_back(pat);
+            }
+        }
+        for (const auto &[rule_id, sev] : ov.rule_severities) {
+            rule_severities[rule_id] = toLowerAscii(sev);
+        }
+        if (!ov.enabled_domains.empty()) {
+            enabled_domains = ov.enabled_domains;
+        }
         return true;
     }
 

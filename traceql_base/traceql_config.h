@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -87,6 +88,17 @@ namespace traceql {
         double weight_info{0.0};
     };
 
+    /// @brief Per-profile overrides (e.g. `debug`, `release`, `relwithdebinfo`, `ci`).
+    struct ProfileOverride {
+        std::optional<bool> auto_trace;
+        std::optional<bool> auto_gpu;
+        std::optional<bool> warnings_as_errors;
+        std::optional<std::string> fail_on;
+        std::vector<std::string> error_rules;
+        std::unordered_map<std::string, std::string> rule_severities;
+        std::vector<std::string> enabled_domains;
+    };
+
     /// @brief Project-level configuration loaded from `.traceql.json` (or `.traceql`).
     struct TraceqlConfig {
         std::vector<std::string> exclude_paths;
@@ -114,6 +126,7 @@ namespace traceql {
         bool warnings_as_errors{false};
         std::string fail_on{"error"};
         std::vector<std::string> error_rules;
+        std::unordered_map<std::string, ProfileOverride> profiles;
         uint32_t risk_threshold{40};
         double entropy_threshold{6.8};
         uint32_t min_score{0};
@@ -142,6 +155,9 @@ namespace traceql {
         /// @brief Returns true if `(domain, target)` matches `enabled_domains` and `targets.{cpu,gpu,pairs}`.
         [[nodiscard]] bool isTargetMatch(TargetDomain domain, std::string_view target,
                                          std::string_view triple = {}) const noexcept;
+
+        /// @brief Applies named profile overrides from `profiles` (case-insensitive). Returns false if not found.
+        bool applyProfile(std::string_view profile_name);
 
         /// @brief Loads configuration from a JSON file. Returns false if unreadable or invalid JSON.
         [[nodiscard]] bool loadFromFile(const std::filesystem::path &path);

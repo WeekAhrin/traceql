@@ -137,6 +137,7 @@ Every test is automatically bracketed as a `Suite.Test` zone (`__traceql_zone_en
 
 ### New CLI Policy, Shader, Binary & Profiling Flags
 
+- `--build-profile <name>` — apply a named profile override from `.traceql.json` `"profiles"` (e.g. `debug`, `release`, `relwithdebinfo`, `ci`; auto-passed by `TraceQL.cmake` from `$<CONFIG>`).
 - `--init [dir]` / `--force` — generate a project-agnostic `.traceql.json` (`targets.{cpu,gpu,pairs}`, `ignore`, `thresholds`, `scoring`).
 - `--compact` — concise **Rail / Timeline** summary (`┌ traceql <name>`, `├─ <step>`, `└─ done`) with ASCII `[######....]` bars (default in `TraceQL.cmake`; omit for expanded finding cards and the `├─ hotspots` timing table).
 - `--cpu-only` / `--gpu-only` — restrict analysis to CPU or GPU/CPU–GPU domains (suppresses irrelevant rows).

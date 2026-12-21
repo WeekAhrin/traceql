@@ -119,6 +119,9 @@ namespace traceql {
         /// @brief Overrides the target ABI profile list stored in the registry config.
         void setTargetAbis(std::vector<std::string> abis);
 
+        /// @brief Applies named profile overrides from the merged config (case-insensitive). Returns false if not found.
+        bool applyProfile(std::string_view profile_name);
+
         /// @brief Returns the merged project configuration snapshot held by this registry.
         [[nodiscard]] const TraceqlConfig &config() const noexcept { return config_; }
 

@@ -5,15 +5,10 @@
     "IDXGISwapChain::Present"
   ],
   "shaderSdfTokens": [
-    "mtsdf",
+    "sdf",
     "msdf",
-    "sd_true",
-    "sd_msdf",
-    "signed_distance",
-    "sdf_edge",
-    "ksdfedge",
-    "screen_px_range",
-    "px_range"
+    "mtsdf",
+    "signed_distance"
   ],
   "rules": [
     {

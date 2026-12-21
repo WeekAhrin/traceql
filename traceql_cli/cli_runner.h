@@ -67,6 +67,7 @@ namespace traceql {
         std::string profile_mode = "auto";
         uint32_t profile_timeout_sec = 0;
         bool compact = false;
+        std::string build_profile;
     };
 
     /// @brief Prints CLI usage information to `stderr`.

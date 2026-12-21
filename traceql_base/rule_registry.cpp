@@ -650,6 +650,29 @@ namespace traceql {
         config_.target_abis = std::move(abis);
     }
 
+    bool RuleRegistry::applyProfile(std::string_view profile_name) {
+        if (!config_.applyProfile(profile_name)) {
+            return false;
+        }
+        warnings_as_errors_ = config_.warnings_as_errors;
+        fail_on_ = config_.fail_on.empty() ? std::string("error") : toLowerAscii(config_.fail_on);
+        error_rules_ = config_.error_rules;
+        rule_severities_ = config_.rule_severities;
+
+        if (!rule_severities_.empty()) {
+            rules_.erase(std::remove_if(rules_.begin(), rules_.end(),
+                                        [&](const IrPatternRule &rule) { return !isRuleEnabled(rule.id); }),
+                         rules_.end());
+            for (IrPatternRule &rule : rules_) {
+                const std::string_view sev = ruleSeverityOverride(rule.id);
+                if (!sev.empty()) {
+                    rule.severity = std::string(sev);
+                }
+            }
+        }
+        return true;
+    }
+
     const IrPatternRule *RuleRegistry::matchCall(IrRuleKind kind, std::string_view raw_name,
                                                  std::string_view demangled_name, uint32_t loop_depth,
                                                  bool is_hot_fn) const noexcept {

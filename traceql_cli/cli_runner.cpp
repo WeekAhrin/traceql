@@ -1087,6 +1087,7 @@ namespace traceql {
                   << "Analysis & Cache Options:\n"
                   << "  --build-dir <dir>                      TraceQL build directory containing TraceQL.so\n"
                   << "  --config <path>                        Path to .traceql.json configuration file\n"
+                  << "  --build-profile <name>                 Apply named profile from .traceql.json profiles block\n"
                   << "  --cache-dir <dir>                      Incremental TU cache directory (default: .traceql/cache)\n"
                   << "  --no-cache                             Ignore existing cache and re-analyze all TUs\n"
                   << "  --with-ir                              Also run TraceQLIR.so pass (preserves -O*, default -O2)\n"
@@ -1276,6 +1277,10 @@ namespace traceql {
                 if (!needValue())
                     return false;
                 opts.config_path = std::string(value);
+            } else if (flag == "--build-profile") {
+                if (!needValue())
+                    return false;
+                opts.build_profile = std::string(value);
             } else if (flag == "--cache-dir") {
                 if (!needValue())
                     return false;
@@ -1690,14 +1695,14 @@ namespace traceql {
             opts.min_score = static_cast<int32_t>(config.min_score);
         }
 
-        if (opts.cpu_only) {
-            config.enabled_domains = {"cpu"};
-        } else if (opts.gpu_only) {
-            config.enabled_domains = {"gpu", "cpu-gpu"};
-        }
-
         RuleRegistry registry = RuleRegistry::createDefault();
         registry.mergeFromConfig(config);
+        if (!opts.build_profile.empty()) {
+            (void)registry.applyProfile(opts.build_profile);
+            if (!opts.auto_trace_explicit && registry.config().auto_trace) {
+                opts.auto_trace = true;
+            }
+        }
         if (opts.cpu_only) {
             registry.setRuleSeverity("gpu/*", "off");
             registry.setRuleSeverity("cpu-gpu/*", "off");
