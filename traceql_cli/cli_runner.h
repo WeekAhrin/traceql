@@ -61,6 +61,7 @@ namespace traceql {
         bool apply_fixes = false;
         std::string analyze_shaders_path;
         std::string analyze_binary_path;
+        std::string run_artifact_pipeline_path;
         std::string project_build_dir;
         bool freestanding_check = false;
         bool cpu_only = false;

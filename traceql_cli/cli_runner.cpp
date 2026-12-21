@@ -1,3 +1,4 @@
+#include "traceql_artifact/artifact_pipeline.h"
 #include "traceql_cli/cli_runner.h"
 
 #include "traceql_analysis/dataset_loader.h"
@@ -217,7 +218,7 @@ namespace traceql {
             }
         }
 
-        if (loaded_files == 0 && !has_standalone_analyzer) {
+        if (loaded_files == 0 && !has_standalone_analyzer && opts.run_artifact_pipeline_path.empty()) {
             std::cerr << "[traceql] error: no valid TU pattern files loaded\n";
             return 1;
         }
@@ -376,6 +377,27 @@ namespace traceql {
                 rail_steps.push_back(std::move(dep_step));
             }
 #endif
+        }
+
+        if (!opts.run_artifact_pipeline_path.empty()) {
+            const ArtifactPipelineConfig ap_cfg =
+                ArtifactPipelineConfig::loadFromConfigFile(opts.config_path);
+            const ArtifactPipelineResult ap_res = runArtifactPipeline(
+                opts.run_artifact_pipeline_path, ap_cfg, opts.project_build_dir, opts.build_profile);
+            for (const ArtifactPassResult &pr : ap_res.pass_results) {
+                RailStep step;
+                step.label = pr.name;
+                step.score = pr.skipped ? 100u : (pr.passed ? 100u : 0u);
+                step.status = pr.skipped ? "skip" : (pr.passed ? "ok" : "fail");
+                step.detail = std::string(artifactStageName(pr.stage)) + " (" + pr.kind + "): " + pr.summary;
+                if (pr.artifact_modified) {
+                    step.detail += " [updated]";
+                }
+                rail_steps.push_back(std::move(step));
+            }
+            for (const PerfFinding &pf : ap_res.all_findings) {
+                report.perf_findings.push_back(pf);
+            }
         }
 
         if (!opts.runtime_profile_path.empty()) {

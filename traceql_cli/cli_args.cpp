@@ -499,6 +499,14 @@ namespace traceql {
                     return false;
                 }
                 opts.analyze_binary_path = std::string(value);
+            } else if (flag == "--run-artifact-pipeline") {
+                if (!needValue())
+                    return false;
+                if (value.empty()) {
+                    error_out = "missing value for --run-artifact-pipeline";
+                    return false;
+                }
+                opts.run_artifact_pipeline_path = std::string(value);
             } else if (flag == "--project-build-dir") {
                 if (!needValue())
                     return false;
@@ -521,7 +529,8 @@ namespace traceql {
             error_out = "--cpu-only and --gpu-only are mutually exclusive";
             return false;
         }
-        if (!opts.init_mode && opts.bolt_binary.empty() && opts.run_and_profile_binary.empty() && !opts.merge_mode &&
+        if (!opts.init_mode && opts.bolt_binary.empty() && opts.run_and_profile_binary.empty() &&
+            opts.run_artifact_pipeline_path.empty() && !opts.merge_mode &&
             opts.compile_commands.empty() && opts.patterns_dir.empty() && opts.input_paths.empty() &&
             opts.analyze_shaders_path.empty() && opts.analyze_binary_path.empty()) {
             error_out =

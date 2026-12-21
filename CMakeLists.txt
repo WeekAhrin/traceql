@@ -413,6 +413,9 @@ add_executable(traceql
     traceql_cli/depfile_parser.cpp
     traceql_cli/tu_cache.cpp
     traceql_cli/git_diff.cpp
+    traceql_artifact/artifact_context.cpp
+    traceql_artifact/artifact_builtins.cpp
+    traceql_artifact/artifact_pipeline.cpp
 )
 target_include_directories(traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(traceql PRIVATE
@@ -422,6 +425,7 @@ target_link_libraries(traceql PRIVATE
     TraceQLAnalysis
     TraceQLPlatform
     pthread
+    ${CMAKE_DL_LIBS}
 )
 
 # 7. Tests
@@ -434,6 +438,7 @@ endif()
 
 add_executable(test_traceql
     traceql_tests/test_aggregator_and_taint.cpp
+    traceql_tests/test_artifact_pipeline.cpp
     traceql_tests/test_behavior_classifier.cpp
     traceql_tests/test_binary_and_entropy.cpp
     traceql_tests/test_config_and_registry.cpp
@@ -441,6 +446,11 @@ add_executable(test_traceql
     traceql_tests/test_interpose.cpp
     traceql_tests/test_ir_and_core.cpp
     traceql_tests/test_shader_codegen_profile.cpp
+    traceql_artifact/artifact_context.cpp
+    traceql_artifact/artifact_builtins.cpp
+    traceql_artifact/artifact_pipeline.cpp
+    traceql_cli/cli_args.cpp
+    traceql_cli/cli_profile.cpp
 )
 target_include_directories(test_traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(test_traceql PRIVATE
@@ -453,6 +463,7 @@ target_link_libraries(test_traceql PRIVATE
     TraceQLIRCore
     GTest::gtest_main
     GTest::gmock
+    ${CMAKE_DL_LIBS}
 )
 
 add_test(NAME TraceQLTests COMMAND test_traceql)
