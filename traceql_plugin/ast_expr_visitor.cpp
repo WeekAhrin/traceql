@@ -251,7 +251,15 @@ namespace traceql {
                                                   std::string_view category, std::string_view library,
                                                   std::string_view header, bool replaceable,
                                                   clang::SourceLocation loc) {
+        (void)header;
+        (void)replaceable;
         unsigned target_diag = diag_id_;
+        std::string_view rule_flag = "deps/external";
+        if (category == "C++ABI") {
+            rule_flag = "deps/cpp-abi";
+        } else if (library.rfind("header-inline", 0) == 0) {
+            rule_flag = "deps/header-inline";
+        }
         if (diag_policy_.diag_warn_id != 0 || diag_policy_.diag_error_id != 0 || diag_policy_.diag_note_id != 0) {
             const AstDiagLevel level = diag_policy_.levelForExternal(category, library);
             target_diag = diag_policy_.diagIdForLevel(level);
@@ -260,9 +268,7 @@ namespace traceql {
             }
         }
         diags_.Report(loc, target_diag) << std::string(name) << usage_type << getPlatformName(platform_)
-                                        << std::string(library) << std::string(category) << std::string(header)
-                                        << (replaceable ? "candidate for freestanding inline replacement"
-                                                        : "host OS / runtime dependency");
+                                        << std::string(library) << std::string(rule_flag);
     }
 
     std::string RuntimeDependencyVisitor::mangleDeclName(const clang::FunctionDecl *FD) const {

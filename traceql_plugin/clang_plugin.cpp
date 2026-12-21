@@ -153,14 +153,11 @@ namespace traceql {
         RuntimeDependencyConsumer(clang::CompilerInstance &CI, PluginOptions options)
             : CI_(CI), options_(std::move(options)),
               diag_note_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Note,
-                                                                "external runtime dependency '%0' (%1) target: "
-                                                                "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+                                                                "external dependency '%0' (%1) [%2 | %3] [-W%4]")),
               diag_warn_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Warning,
-                                                                "external runtime dependency '%0' (%1) target: "
-                                                                "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+                                                                "external dependency '%0' (%1) [%2 | %3] [-W%4]")),
               diag_error_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Error,
-                                                                 "external runtime dependency '%0' (%1) target: "
-                                                                 "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+                                                                 "external dependency '%0' (%1) [%2 | %3] [-W%4]")),
               diag_id_(diag_warn_id_),
               behavior_diag_id_(CI.getDiagnostics().getCustomDiagID(
                   clang::DiagnosticsEngine::Warning,
