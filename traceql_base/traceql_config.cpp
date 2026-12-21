@@ -421,7 +421,7 @@ namespace traceql {
             "frame_present_apis", "framePresentApis", "gpu_backends", "gpuBackends",
             "gpu_state_churn_apis", "gpuStateChurnApis", "gpu_sync_stall_apis", "gpuSyncStallApis",
             "gpu_shader_submit_apis", "gpuShaderSubmitApis", "hot_alloc_apis", "hotAllocApis",
-            "analysis", "gpu", "instrumentation", "shader", "auto_trace", "autoTrace", "auto_gpu", "autoGpu",
+            "analysis", "gpu", "instrumentation", "interposition", "shader", "auto_trace", "autoTrace", "auto_gpu", "autoGpu",
             "warnings_as_errors", "warningsAsErrors", "fail_on", "failOn",
             "error_rules", "errorRules", "risk_threshold", "riskThreshold",
             "entropy_threshold", "entropyThreshold", "min_score", "minScore",

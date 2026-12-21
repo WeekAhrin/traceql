@@ -65,6 +65,38 @@
     "analysis": { "type": "object" },
     "gpu": { "type": "object" },
     "instrumentation": { "type": "object" },
+    "interposition": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "rewrites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "properties": {
+              "id": { "type": "string" },
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "provider": { "type": "string" },
+              "mode": { "type": "string", "enum": ["direct", "proxy", "table"] },
+              "prependArgs": { "type": "array" },
+              "appendArgs": { "type": "array" },
+              "argMap": { "type": "array", "items": { "type": "integer" } }
+            }
+          }
+        },
+        "verify": {
+          "type": "object",
+          "properties": {
+            "forbidLibs": { "type": "array", "items": { "type": "string" } },
+            "forbidSymbols": { "type": "array", "items": { "type": "string" } },
+            "requireSymbols": { "type": "array", "items": { "type": "string" } },
+            "severity": { "type": "string", "enum": ["off", "info", "warn", "error", "critical"] }
+          }
+        }
+      }
+    },
     "shader": { "type": "object" },
     "rulesDir": { "type": "string" },
     "hotFunctions": { "type": "array", "items": { "type": "string" } },

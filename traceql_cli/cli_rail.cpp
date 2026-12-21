@@ -1,4 +1,9 @@
 #include "traceql_cli/cli_rail.h"
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+#include "traceql_codegen/codegen_internal.h"
+#include "traceql_interpose/interpose_config.h"
+#include "traceql_interpose/interpose_verifier.h"
+#endif
 
 #include <iostream>
 #include <unordered_map>
@@ -272,6 +277,60 @@ namespace traceql {
         if (close != std::string::npos) {
             json_out.insert(close, ",\n  \"deps\": " + formatBinaryDepsJson(bin_deps, reconciled) + "\n");
         }
+    }
+
+    size_t runInterposeVerification(const std::string &config_path, const BinaryDependencyInfo &bin_deps,
+                                    const std::filesystem::path &binary_path, ProgramReport &report) {
+        InterposeConfig icfg;
+        if (!config_path.empty()) {
+            if (!icfg.loadFromFile(config_path)) {
+                return 0;
+            }
+        } else {
+            std::error_code ec;
+            std::filesystem::path cur = std::filesystem::current_path(ec);
+            for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+                const auto cand = cur / ".traceql.json";
+                if (std::filesystem::is_regular_file(cand, ec)) {
+                    if (!icfg.loadFromFile(cand)) {
+                        return 0;
+                    }
+                    break;
+                }
+                if (cur == cur.parent_path()) {
+                    break;
+                }
+                cur = cur.parent_path();
+            }
+        }
+        if (!icfg.enabled || (icfg.verify.forbid_libs.empty() && icfg.verify.forbid_symbols.empty() &&
+                              icfg.verify.require_symbols.empty())) {
+            return 0;
+        }
+
+        // Collect defined symbols from the binary so `requireSymbols` works for linked provider .cpp files.
+        std::vector<std::string> defined_syms;
+        if (!icfg.verify.require_symbols.empty() && CodegenAnalyzer::isToolAvailable("nm")) {
+            const std::string nm_out = codegen_detail::captureCommand(
+                "nm --defined-only " + codegen_detail::shellQuote(binary_path.string()) + " 2>/dev/null");
+            std::istringstream iss(nm_out);
+            std::string line;
+            while (std::getline(iss, line)) {
+                std::istringstream row(line);
+                std::string addr, type, sym;
+                if (row >> addr >> type >> sym) {
+                    defined_syms.push_back(std::move(sym));
+                }
+            }
+        }
+
+        std::vector<PerfFinding> vfindings =
+            verifyBinaryInterposition(icfg.verify, bin_deps, binary_path.filename().string(), defined_syms);
+        const size_t count = vfindings.size();
+        for (auto &vf : vfindings) {
+            report.perf_findings.push_back(std::move(vf));
+        }
+        return count;
     }
 #endif
 

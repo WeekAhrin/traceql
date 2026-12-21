@@ -48,6 +48,11 @@ namespace traceql {
     /// @brief Appends `"deps": {...}` into a serialized JSON report string when `bin_deps.tool_available`.
     void appendDepsJsonField(std::string &json_out, const BinaryDependencyInfo &bin_deps,
                              const ReconciledDepsResult &reconciled);
+
+    /// @brief Runs declarative `interposition.verify` checks against `bin_deps` and appends findings to `report`.
+    /// @return Number of verification findings emitted.
+    size_t runInterposeVerification(const std::string &config_path, const BinaryDependencyInfo &bin_deps,
+                                    const std::filesystem::path &binary_path, ProgramReport &report);
 #endif
 
 } // namespace traceql

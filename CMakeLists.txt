@@ -321,7 +321,23 @@ target_compile_definitions(TraceQLIRCore PUBLIC
     TRACEQL_DEFAULT_RULES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/datasets/rules"
 )
 
+# 4b. Compile-Time Interposition & Link Verification Kit
+set(TRACEQL_INTERPOSE_SOURCES
+    traceql_interpose/interpose_config.cpp
+)
+if(TRACEQL_ENABLE_CODEGEN)
+    list(APPEND TRACEQL_INTERPOSE_SOURCES traceql_interpose/interpose_verifier.cpp)
+endif()
+add_library(TraceQLInterpose STATIC ${TRACEQL_INTERPOSE_SOURCES})
+target_include_directories(TraceQLInterpose PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_link_libraries(TraceQLInterpose PUBLIC
+    TraceQLAnalysis
+    TraceQLPlatform
+    nlohmann_json
+)
+
 add_library(TraceQLIR SHARED
+    traceql_interpose/ir_interpose_pass.cpp
     traceql_ir/ir_abi_rules.cpp
     traceql_ir/ir_gpu_soc_rules.cpp
     traceql_ir/ir_helpers.cpp
@@ -333,6 +349,7 @@ add_library(TraceQLIR SHARED
 )
 target_include_directories(TraceQLIR PUBLIC ${TRACEQL_INCLUDE_DIRS} ${TRACEQL_LLVM_INCLUDE_DIRS})
 target_link_libraries(TraceQLIR PRIVATE
+    TraceQLInterpose
     TraceQLPatterns
     TraceQLAnalysis
     TraceQLPlatform
@@ -395,6 +412,7 @@ add_executable(traceql
 )
 target_include_directories(traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(traceql PRIVATE
+    TraceQLInterpose
     TraceQLAggregator
     TraceQLPatterns
     TraceQLAnalysis
@@ -416,11 +434,13 @@ add_executable(test_traceql
     traceql_tests/test_binary_and_entropy.cpp
     traceql_tests/test_config_and_registry.cpp
     traceql_tests/test_datasets_and_rules.cpp
+    traceql_tests/test_interpose.cpp
     traceql_tests/test_ir_and_core.cpp
     traceql_tests/test_shader_codegen_profile.cpp
 )
 target_include_directories(test_traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(test_traceql PRIVATE
+    TraceQLInterpose
     TraceQLPlatform
     TraceQLSymbols
     TraceQLAnalysis

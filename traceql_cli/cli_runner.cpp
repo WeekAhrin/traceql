@@ -368,6 +368,9 @@ namespace traceql {
                     report.perf_findings.push_back(std::move(fs_pf));
                     dep_step.status = "warn";
                 }
+                if (runInterposeVerification(opts.config_path, bin_deps_summary, bp, report) > 0) {
+                    dep_step.status = "fail";
+                }
                 dep_step.detail = std::move(dep_det);
                 rail_steps.push_back(std::move(dep_step));
             }

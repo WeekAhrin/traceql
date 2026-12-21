@@ -1,5 +1,6 @@
 #include "traceql_ir/ir_pass.h"
 #include "traceql_ir/ir_internal.h"
+#include "traceql_interpose/ir_interpose_pass.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -126,6 +127,39 @@ namespace traceql {
                 start_dir = std::filesystem::current_path(ec);
             }
             return TraceqlConfig::discoverAndLoad(start_dir);
+        }
+
+        InterposeConfig resolveInterposeConfig(const llvm::Module &M) {
+            InterposeConfig icfg;
+            if (!TraceqlConfigPath.empty()) {
+                (void)icfg.loadFromFile(TraceqlConfigPath.getValue());
+                return icfg;
+            }
+            if (const char *env_cfg = std::getenv("TRACEQL_CONFIG"); env_cfg != nullptr && *env_cfg != '\0') {
+                (void)icfg.loadFromFile(env_cfg);
+                return icfg;
+            }
+            std::filesystem::path cur;
+            if (!M.getSourceFileName().empty()) {
+                cur = std::filesystem::path(M.getSourceFileName()).parent_path();
+            }
+            if (cur.empty()) {
+                std::error_code ec;
+                cur = std::filesystem::current_path(ec);
+            }
+            std::error_code ec;
+            for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+                const auto cand = cur / ".traceql.json";
+                if (std::filesystem::is_regular_file(cand, ec)) {
+                    (void)icfg.loadFromFile(cand);
+                    return icfg;
+                }
+                if (cur == cur.parent_path()) {
+                    break;
+                }
+                cur = cur.parent_path();
+            }
+            return icfg;
         }
 
         void scanDirectCallPatternRules(IrPassContext &ctx, const llvm::Function &F,
@@ -594,6 +628,14 @@ namespace traceql {
         }
 
         collectGlobalSecurityFindings(ctx);
+
+        const InterposeConfig interpose_cfg = resolveInterposeConfig(M);
+        if (interpose_cfg.enabled && !interpose_cfg.rewrites.empty()) {
+            const IrInterposeStats istats = applyIrInterposition(M, interpose_cfg);
+            if (istats.calls_rewritten > 0) {
+                modified_ir = true;
+            }
+        }
 
         const std::string out_path = resolveOutputPath();
         if (!out_path.empty()) {
