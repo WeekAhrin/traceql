@@ -146,6 +146,92 @@ namespace traceql {
             }
         }
 
+        void probeMachOContext(ArtifactContext &ctx) {
+            const std::string qpath = shellQuoteArg(ctx.artifact_path);
+            const std::string otool_out = runReadCmd("otool -hv -l " + qpath + " 2>/dev/null");
+            if (otool_out.empty()) {
+                return;
+            }
+            ctx.security.probed = true;
+            std::istringstream iss(otool_out);
+            std::string line;
+            std::string cur_seg;
+            while (std::getline(iss, line)) {
+                if (line.find("PIE") != std::string::npos) {
+                    ctx.security.pie = true;
+                }
+                if (line.find("ALLOW_STACK_EXECUTION") == std::string::npos && line.find("MH_MAGIC") != std::string::npos) {
+                    ctx.security.nx = true;
+                }
+                if (line.find("LC_RPATH") != std::string::npos) {
+                    ctx.security.has_rpath = true;
+                }
+                if (line.find("segname ") != std::string::npos) {
+                    const size_t pos = line.find("segname ");
+                    cur_seg = line.substr(pos + 8);
+                    const size_t sp = cur_seg.find_first_of(" \t");
+                    if (sp != std::string::npos) {
+                        cur_seg.resize(sp);
+                    }
+                } else if (line.find("sectname ") != std::string::npos) {
+                    const size_t pos = line.find("sectname ");
+                    std::string sname = line.substr(pos + 9);
+                    const size_t sp = sname.find_first_of(" \t");
+                    if (sp != std::string::npos) {
+                        sname.resize(sp);
+                    }
+                    std::string sz_line;
+                    if (std::getline(iss, sz_line) && std::getline(iss, sz_line)) {
+                        // size 0x...
+                        const size_t sz_pos = sz_line.find("0x");
+                        if (sz_pos != std::string::npos) {
+                            try {
+                                const uint64_t sz = std::stoull(sz_line.substr(sz_pos), nullptr, 16);
+                                ctx.sections.push_back({sname, sz});
+                            } catch (...) {
+                            }
+                        }
+                    }
+                }
+            }
+            for (const std::string &sym : ctx.deps.imported_symbols) {
+                if (sym.find("__stack_chk_fail") != std::string::npos) {
+                    ctx.security.stack_canary = true;
+                    break;
+                }
+            }
+        }
+
+        void probePeContext(ArtifactContext &ctx) {
+            const std::string qpath = shellQuoteArg(ctx.artifact_path);
+            const std::string out = runReadCmd("llvm-objdump -h -p " + qpath + " 2>/dev/null");
+            if (out.empty()) {
+                return;
+            }
+            ctx.security.probed = true;
+            std::istringstream iss(out);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (line.find("DYNAMIC_BASE") != std::string::npos) {
+                    ctx.security.pie = true;
+                }
+                if (line.find("NX_COMPAT") != std::string::npos) {
+                    ctx.security.nx = true;
+                }
+                std::istringstream lss(line);
+                std::string idx, sname, size_hex;
+                if (lss >> idx >> sname >> size_hex) {
+                    if (!sname.empty() && sname[0] == '.') {
+                        try {
+                            const uint64_t sz = std::stoull(size_hex, nullptr, 16);
+                            ctx.sections.push_back({sname, sz});
+                        } catch (...) {
+                        }
+                    }
+                }
+            }
+        }
+
     } // namespace
 
     uint64_t ArtifactContext::sectionSize(std::string_view name) const noexcept {
@@ -211,6 +297,10 @@ namespace traceql {
         ctx.deps = extractBinaryDependencies(artifact_path, project_build_dir);
         if (ctx.format == "elf") {
             probeElfContext(ctx);
+        } else if (ctx.format == "macho") {
+            probeMachOContext(ctx);
+        } else if (ctx.format == "pe") {
+            probePeContext(ctx);
         }
         return ctx;
     }

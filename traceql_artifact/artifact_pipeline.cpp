@@ -1,6 +1,7 @@
 #include "traceql_artifact/artifact_pipeline.h"
 #include "traceql_artifact/artifact_builtins.h"
 #include "traceql_artifact/artifact_pass_api.h"
+#include "traceql_base/sha256.h"
 #include "traceql_cli/cli_profile.h"
 
 #include <algorithm>
@@ -184,6 +185,65 @@ namespace traceql {
             return out.string();
         }
 
+        std::filesystem::path artifactCachePath(const std::string &project_build_dir, const ArtifactContext &ctx,
+                                                const ArtifactPassSpec &spec) {
+            std::filesystem::path root =
+                project_build_dir.empty() ? std::filesystem::path(".traceql") : std::filesystem::path(project_build_dir) / ".traceql";
+            root /= "artifact_cache";
+            std::string material = ctx.sha256 + "|" + spec.name + "|" + spec.kind + "|" + spec.use + "|" +
+                                   spec.options.dump() + "|" + spec.script + "|" + spec.plugin_path;
+            if (!spec.script.empty()) {
+                material += "|" + sha256File(spec.script);
+            }
+            if (!spec.plugin_path.empty()) {
+                material += "|" + sha256File(spec.plugin_path);
+            }
+            return root / (sha256Hex(material) + ".json");
+        }
+
+        bool loadCachedPassResult(const std::filesystem::path &cache_file, ArtifactPassResult &out) {
+            std::ifstream ifs(cache_file, std::ios::binary);
+            if (!ifs.is_open()) {
+                return false;
+            }
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            const nlohmann::json j = nlohmann::json::parse(ss.str(), nullptr, false);
+            if (j.is_discarded() || !j.is_object()) {
+                return false;
+            }
+            out.passed = j.value("passed", true);
+            out.exit_code = j.value("exit_code", 0);
+            out.summary = j.value("summary", std::string{"ok"}) + " [cached]";
+            if (j.contains("findings") && j["findings"].is_array()) {
+                for (const auto &item : j["findings"]) {
+                    if (item.is_object()) {
+                        out.findings.push_back(PerfFinding::fromJson(item));
+                    }
+                }
+            }
+            return true;
+        }
+
+        void saveCachedPassResult(const std::filesystem::path &cache_file, const ArtifactPassResult &res) {
+            std::error_code ec;
+            std::filesystem::create_directories(cache_file.parent_path(), ec);
+            nlohmann::json findings_arr = nlohmann::json::array();
+            for (const PerfFinding &pf : res.findings) {
+                findings_arr.push_back(pf.toJson());
+            }
+            const nlohmann::json j = {
+                {"passed", res.passed},
+                {"exit_code", res.exit_code},
+                {"summary", res.summary},
+                {"findings", std::move(findings_arr)},
+            };
+            std::ofstream ofs(cache_file, std::ios::binary | std::ios::trunc);
+            if (ofs.is_open()) {
+                ofs << j.dump() << '\n';
+            }
+        }
+
     } // namespace
 
     std::string_view artifactStageName(ArtifactStage stage) noexcept {
@@ -308,7 +368,14 @@ namespace traceql {
             pres.kind = spec->kind;
             pres.stage = spec->stage;
 
-            if (spec->kind == "builtin") {
+            const bool cacheable = cfg.context_cache && !out.final_context.sha256.empty() &&
+                                   (spec->stage == ArtifactStage::Inspect || spec->stage == ArtifactStage::Verify);
+            const std::filesystem::path cache_file =
+                cacheable ? artifactCachePath(project_build_dir, out.final_context, *spec) : std::filesystem::path{};
+            bool cache_hit = false;
+            if (cacheable && loadCachedPassResult(cache_file, pres)) {
+                cache_hit = true;
+            } else if (spec->kind == "builtin") {
                 BuiltinPassResult bres = runBuiltinArtifactPass(spec->use, out.final_context, spec->options);
                 pres.passed = bres.ok;
                 pres.exit_code = bres.ok ? 0 : 1;
@@ -361,6 +428,10 @@ namespace traceql {
                 pres.passed = false;
                 pres.exit_code = 1;
                 pres.summary = "unknown pass kind: " + spec->kind;
+            }
+
+            if (cacheable && !cache_hit) {
+                saveCachedPassResult(cache_file, pres);
             }
 
             if (spec->stage == ArtifactStage::Transform) {

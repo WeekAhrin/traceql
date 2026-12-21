@@ -124,6 +124,10 @@ namespace traceql {
                 continue;
             }
             if (tokens[6] == "UND") {
+                // Weak undefined symbols (e.g. __gmon_start__, _ITM_*) are optional by ELF spec.
+                if (tokens[4] == "WEAK") {
+                    continue;
+                }
                 const std::string_view sym = stripSymbolVersion(tokens[7]);
                 if (!sym.empty() && sym != "_") {
                     pushUnique(info.imported_symbols, seen_syms, std::string(sym));

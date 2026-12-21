@@ -92,9 +92,21 @@ cmake -S . -B build-full -G Ninja -DCMAKE_BUILD_TYPE=Release \
 - CLI: `--project-build-dir <dir>` (classify shared libs inside `<dir>` as `[project]` vs `[external]`), `--freestanding-check` (emit `deps/external-runtime-dep` for any external shared lib), `--emit-report <file.json>` (includes structured `deps` section with `libraries`, `unused_libs`, `unresolved_imports`, `ast_confirmed`).
 - `TraceQL.so` compile-time policy: `--Werror=deps/external`, `--Werror=deps/header-inline`, `--Werror=deps/cpp-abi`, `--Wno-deps/external`, `--Wno-deps/*`, `--Wnote-deps/external`, `--Wdeps/header-inline` (pass via `-Xclang -plugin-arg-traceql -Xclang <flag>` or use `WERROR_DEPS` in `traceql_attach`).
 
+## Contract Annotations (`[[clang::annotate("traceql::...")]]`)
+
+- Performance & RT: `no_alloc`, `no_lock`, `no_syscall`, `pure` / `no_global_write`, `max_stack:<bytes>`, `max_icache:<bytes>`, `hot`, `cold`, `force_trace`, `no_auto_trace`, `suppress:<rule>`
+- ABI & dependencies: `abi_stable` (on `struct`/`class`, elevates layout drift to `Critical`), `no_external_lib`, `forbid_lib:<glob>`, `no_interpose`
+
+## Cross-TU Checks & Post-Link Artifact Pipeline
+
+- Cross-TU audits (in `ProjectAggregator`): `odr/struct-layout-mismatch`, `linker/static-init-order-fiasco` (via `llvm.global_ctors`), `cross-tu/unused-symbol`, automatic filtering of generated files (`build_dir`, `CMakeFiles/`, `*_autogen/`, `moc_`, `qrc_`, `ui_`, `.pb.*`), and deduplicated conflict-safe `--fix` edits.
+- Post-link pipeline: `--run-artifact-pipeline <binary>` (auto-invoked from `traceql_attach` when `.traceql.json` defines `"artifact"`). Stages run strictly as `inspect` → `transform` → `verify` → `test` with per-pass `sha256` caching (`contextCache`) and ELF / Mach-O / PE probes.
+- Extensible via built-in passes (`deps`, `size-budget`, `hardening`), Python scripts, arbitrary commands, and zero-LLVM C++20 plugins using per-header includes from `traceql_artifact/sdk/` (`Artifact.h`, `Diagnostics.h`, `Options.h`, `Analysis.h`, `Pass.h`).
+
 ## Documentation
 
 - [Architecture & Module Layout](traceql_docs/architecture.md)
+- [Post-Link Artifact Pipeline & C++20 SDK](traceql_docs/artifact-pipeline.md)
 - [Config Versioning & Migration](traceql_docs/config-migration.md)
 - [Usage, CMake/GTest & CLI Reference](traceql_docs/usage.md)
 - [Analysis Stages & Output Formats](traceql_docs/analysis-and-formats.md)
