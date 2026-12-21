@@ -2,6 +2,8 @@
 
 #include "llvm/Demangle/Demangle.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DebugInfoMetadata.h"
+#include "llvm/IR/DebugLoc.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
@@ -9,6 +11,8 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Type.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <string>
 #include <vector>
@@ -16,6 +20,33 @@
 namespace traceql {
 
     namespace {
+
+        llvm::cl::opt<bool> TraceqlInterposeLog(
+            "traceql-interpose-log",
+            llvm::cl::desc("Emit real-time notes for each TraceQL IR interposition rewrite"),
+            llvm::cl::init(false));
+
+        void logRewrite(const llvm::Module &M, const llvm::CallBase *CB, const char *mode_name,
+                        const std::string &from, const std::string &to) {
+            std::string file = M.getSourceFileName();
+            unsigned line = 0;
+            unsigned col = 0;
+            if (const llvm::DebugLoc &dl = CB->getDebugLoc(); dl) {
+                line = dl.getLine();
+                col = dl.getCol();
+                if (const auto *scope = llvm::dyn_cast_or_null<llvm::DIScope>(dl.getScope())) {
+                    if (!scope->getFilename().empty()) {
+                        file = scope->getFilename().str();
+                    }
+                }
+            }
+            if (file.empty()) {
+                file = "<module>";
+            }
+            llvm::errs() << file << ":" << line << ":" << col
+                         << ": note: interpose [" << mode_name << "] '" << from << "' -> '" << to
+                         << "' [-Winterpose/rewrite]\n";
+        }
 
         llvm::Value *materializeConstArg(llvm::LLVMContext &Ctx, const InterposeArgSpec &spec) {
             switch (spec.kind) {
@@ -65,6 +96,7 @@ namespace traceql {
         struct PendingRewrite {
             llvm::CallBase *call{nullptr};
             const InterposeRewriteRule *rule{nullptr};
+            std::string callee_name;
         };
         std::vector<PendingRewrite> worklist;
 
@@ -96,7 +128,7 @@ namespace traceql {
                     if (caller_raw == rule->to || callee_raw == rule->to) {
                         continue;
                     }
-                    worklist.push_back(PendingRewrite{CB, rule});
+                    worklist.push_back(PendingRewrite{CB, rule, callee_raw});
                 }
             }
         }
@@ -104,12 +136,16 @@ namespace traceql {
         llvm::LLVMContext &Ctx = M.getContext();
         llvm::PointerType *PtrTy = llvm::PointerType::getUnqual(Ctx);
 
+        const bool emit_log = cfg.verbose || TraceqlInterposeLog;
         for (const PendingRewrite &item : worklist) {
             llvm::CallBase *CB = item.call;
             const InterposeRewriteRule &rule = *item.rule;
             llvm::FunctionType *OrigFT = CB->getFunctionType();
 
             if (rule.mode == InterposeMode::Direct) {
+                if (emit_log) {
+                    logRewrite(M, CB, "direct", item.callee_name, rule.to);
+                }
                 llvm::FunctionCallee target = M.getOrInsertFunction(rule.to, OrigFT);
                 if (auto *Fn = llvm::dyn_cast<llvm::Function>(target.getCallee())) {
                     CB->setCalledFunction(Fn);
@@ -127,6 +163,9 @@ namespace traceql {
             }
 
             if (rule.mode == InterposeMode::Table) {
+                if (emit_log) {
+                    logRewrite(M, CB, "table", item.callee_name, rule.to);
+                }
                 llvm::GlobalVariable *Slot = M.getNamedGlobal(rule.to);
                 if (Slot == nullptr) {
                     Slot = new llvm::GlobalVariable(M, PtrTy, false, llvm::GlobalValue::ExternalLinkage, nullptr,
@@ -146,6 +185,9 @@ namespace traceql {
             }
 
             // Proxy mode: supports extra leading/trailing context args and arbitrary argument reordering.
+            if (emit_log) {
+                logRewrite(M, CB, "proxy", item.callee_name, rule.to);
+            }
             std::vector<llvm::Value *> new_args;
             std::vector<llvm::Type *> new_param_tys;
             for (const InterposeArgSpec &spec : rule.prepend_args) {

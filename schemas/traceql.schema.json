@@ -69,6 +69,7 @@
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
+        "verbose": { "type": "boolean" },
         "rewrites": {
           "type": "array",
           "items": {

@@ -126,6 +126,9 @@ namespace traceql {
         if (sec.contains("enabled") && sec["enabled"].is_boolean()) {
             enabled = sec["enabled"].get<bool>();
         }
+        if (sec.contains("verbose") && sec["verbose"].is_boolean()) {
+            verbose = sec["verbose"].get<bool>();
+        }
         if (sec.contains("rewrites") && sec["rewrites"].is_array()) {
             for (const auto &item : sec["rewrites"]) {
                 if (!item.is_object()) {

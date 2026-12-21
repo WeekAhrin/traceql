@@ -44,6 +44,7 @@ namespace traceql {
 
     struct InterposeConfig {
         bool enabled{true};
+        bool verbose{false}; ///< Emit real-time `note: interpose [...]` diagnostics during compilation.
         std::vector<InterposeRewriteRule> rewrites;
         InterposeVerifyConfig verify;
 
