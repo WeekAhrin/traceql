@@ -1360,6 +1360,10 @@ namespace traceql {
         size_t standalone_scope_units = 0;
         std::string profile_step_suffix;
 
+        size_t shader_step_idx = std::string::npos;
+        size_t shader_step_units = 0;
+        std::string shader_clean_det;
+        std::unordered_set<std::string> shader_file_set;
         if (!opts.analyze_shaders_path.empty()) {
 #if !defined(TRACEQL_HAS_GPU_ANALYZER) || TRACEQL_HAS_GPU_ANALYZER
             std::error_code ec;
@@ -1372,13 +1376,18 @@ namespace traceql {
             ShaderAnalysisResult sres = std::filesystem::is_directory(sp, ec)
                                             ? ShaderAnalyzer::analyzeDirectory(sp, registry)
                                             : ShaderAnalyzer::analyzeFile(sp, registry);
-            const size_t shader_units = std::max<size_t>(1, sres.stats.files_analyzed);
-            standalone_scope_units += shader_units;
-            std::string clean_det =
-                std::to_string(shader_units) + " files, " + std::to_string(sres.stats.instruction_count) + " insns";
+            shader_step_units = std::max<size_t>(1, sres.stats.files_analyzed);
+            standalone_scope_units += shader_step_units;
+            shader_clean_det =
+                std::to_string(shader_step_units) + " files, " + std::to_string(sres.stats.instruction_count) + " insns";
+            shader_step_idx = rail_steps.size();
             rail_steps.push_back(
-                makeFindingsRailStep("shaders", sres.findings, shader_units, registry.config().scoring, clean_det));
+                makeFindingsRailStep("shaders", sres.findings, shader_step_units, registry.config().scoring,
+                                     shader_clean_det));
             for (auto &pf : sres.findings) {
+                if (!pf.file.empty()) {
+                    shader_file_set.insert(pf.file);
+                }
                 report.perf_findings.push_back(std::move(pf));
             }
 #endif
@@ -1501,6 +1510,18 @@ namespace traceql {
                 }
                 return false;
             });
+
+            if (shader_step_idx != std::string::npos) {
+                std::vector<PerfFinding> active_shader_findings;
+                for (const auto &f : report.perf_findings) {
+                    if (shader_file_set.count(f.file) > 0) {
+                        active_shader_findings.push_back(f);
+                    }
+                }
+                rail_steps[shader_step_idx] = makeFindingsRailStep("shaders", active_shader_findings,
+                                                                   shader_step_units, registry.config().scoring,
+                                                                   shader_clean_det);
+            }
 
             if (!opts.compact && suppressed_findings > 0) {
                 std::cout << "  suppressed   " << suppressed_findings << " via traceql-ignore\n";
