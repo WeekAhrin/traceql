@@ -298,6 +298,7 @@ namespace traceql {
         std::vector<PerfFinding> perf_findings_;
         std::vector<ClassHierarchyInfo> class_hierarchy_;
         FunctionPerfMetric current_fn_perf_;
+        std::unordered_set<const clang::ValueDecl *> reserved_containers_;
         bool has_current_fn_perf_{false};
         llvm::SmallPtrSet<const clang::IfStmt *, 8> hinted_if_stmts_;
     };

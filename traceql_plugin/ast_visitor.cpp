@@ -1915,11 +1915,14 @@ namespace traceql {
         FunctionPerfMetric prev_fn_perf;
         bool prev_has_fn_perf = false;
         llvm::SmallPtrSet<const clang::IfStmt *, 8> prev_hinted_ifs;
+        std::unordered_set<const clang::ValueDecl *> prev_reserved;
         if (is_user_body) {
             prev_fn_perf = std::move(current_fn_perf_);
             prev_has_fn_perf = has_current_fn_perf_;
             prev_hinted_ifs = std::move(hinted_if_stmts_);
             hinted_if_stmts_.clear();
+            prev_reserved = std::move(reserved_containers_);
+            reserved_containers_.clear();
             current_fn_perf_ = FunctionPerfMetric{};
             current_fn_perf_.name = FD->getQualifiedNameAsString();
             {
@@ -2249,6 +2252,7 @@ namespace traceql {
             }
             current_fn_perf_ = std::move(prev_fn_perf);
             has_current_fn_perf_ = prev_has_fn_perf;
+            reserved_containers_ = std::move(prev_reserved);
             hinted_if_stmts_ = std::move(prev_hinted_ifs);
         }
         return ok;
@@ -2850,7 +2854,26 @@ namespace traceql {
             if (isTraceZoneIdentifier(callee_name) || isTraceZoneIdentifier(callee_qname)) {
                 current_fn_perf_.has_trace_zone = true;
             }
-            if ((loop_depth_ > 0 || current_fn_perf_.is_hot_named) && isHotAllocAstFunctionName(callee_name)) {
+            if (const auto *MCE = llvm::dyn_cast<clang::CXXMemberCallExpr>(CE)) {
+                const clang::Expr *obj = MCE->getImplicitObjectArgument();
+                const clang::ValueDecl *obj_decl = nullptr;
+                if (obj) {
+                    if (const auto *DRE = llvm::dyn_cast<clang::DeclRefExpr>(obj->IgnoreParenImpCasts())) {
+                        obj_decl = DRE->getDecl();
+                    }
+                }
+                if (obj_decl && callee_name == "reserve") {
+                    reserved_containers_.insert(obj_decl);
+                }
+                if ((loop_depth_ > 0 || current_fn_perf_.is_hot_named) && isHotAllocAstFunctionName(callee_name)) {
+                    const bool is_reserved_push =
+                        obj_decl && (callee_name == "push_back" || callee_name == "emplace_back") &&
+                        reserved_containers_.count(obj_decl) > 0;
+                    if (!is_reserved_push) {
+                        recordHotAllocSite(callee_name, call_loc);
+                    }
+                }
+            } else if ((loop_depth_ > 0 || current_fn_perf_.is_hot_named) && isHotAllocAstFunctionName(callee_name)) {
                 recordHotAllocSite(callee_name, call_loc);
             }
         }
