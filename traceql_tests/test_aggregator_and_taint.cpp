@@ -516,5 +516,42 @@ namespace traceql::test {
         EXPECT_FALSE(false_dead_used);
     }
 
+    TEST(CrossTuAuditTest, DetectsRecursionCycleAndWorstCaseStackDepth) {
+        const char *tu1 = R"({
+          "calls": [
+            {"caller": "entry", "symbol": "heavy_a", "is_intra_tu_call": true},
+            {"caller": "heavy_a", "symbol": "heavy_b", "is_intra_tu_call": true}
+          ],
+          "function_metrics": [
+            {"name": "entry", "max_stack_alloca_bytes": 1024},
+            {"name": "heavy_a", "max_stack_alloca_bytes": 40000}
+          ]
+        })";
+        const char *tu2 = R"({
+          "calls": [
+            {"caller": "heavy_b", "symbol": "heavy_a", "is_intra_tu_call": true}
+          ],
+          "function_metrics": [
+            {"name": "heavy_b", "max_stack_alloca_bytes": 40000}
+          ]
+        })";
+        ProjectAggregator agg;
+        ASSERT_TRUE(agg.loadPatternJsonContent(tu1));
+        ASSERT_TRUE(agg.loadPatternJsonContent(tu2));
+        const ProgramReport report = agg.buildProgramReport("stack_cycle_test");
+        bool found_cycle = false;
+        bool found_stack = false;
+        for (const PerfFinding &pf : report.perf_findings) {
+            if (pf.rule_id == "call-graph/recursion-cycle") {
+                found_cycle = true;
+            }
+            if (pf.rule_id == "perf/worst-case-stack-depth") {
+                found_stack = true;
+            }
+        }
+        EXPECT_TRUE(found_cycle);
+        EXPECT_TRUE(found_stack);
+    }
+
 
 } // namespace traceql::test

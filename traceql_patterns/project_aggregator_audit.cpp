@@ -129,6 +129,114 @@ namespace traceql {
                 out.push_back(std::move(pf));
             }
         }
+
+        // 4. Cross-TU call-graph recursion cycle & worst-case stack depth audit.
+        std::unordered_map<std::string, uint64_t> fn_stack_bytes;
+        std::unordered_map<std::string, std::string> fn_file;
+        std::unordered_map<std::string, uint32_t> fn_line;
+        for (const FunctionPerfMetric &fm : function_metrics_) {
+            if (fm.name.empty()) {
+                continue;
+            }
+            auto &sb = fn_stack_bytes[fm.name];
+            if (fm.max_stack_alloca_bytes > sb) {
+                sb = fm.max_stack_alloca_bytes;
+                fn_file[fm.name] = fm.file;
+                fn_line[fm.name] = fm.line;
+            }
+        }
+
+        std::unordered_map<std::string, std::vector<std::string>> call_adj;
+        std::unordered_set<std::string> seen_edges;
+        for (const CallPatternRecord &rec : records_) {
+            if (rec.caller_function.empty() || rec.symbol.empty() || rec.caller_function == "<global>" ||
+                rec.caller_function == "<unknown>") {
+                continue;
+            }
+            if (fn_stack_bytes.find(rec.symbol) == fn_stack_bytes.end() && !rec.is_intra_tu_call) {
+                continue;
+            }
+            const std::string ekey = rec.caller_function + '\x1f' + rec.symbol;
+            if (seen_edges.insert(ekey).second) {
+                call_adj[rec.caller_function].push_back(rec.symbol);
+            }
+        }
+
+        if (!call_adj.empty()) {
+            constexpr uint64_t kWorstCaseStackLimitBytes = 65536u;
+            std::unordered_set<std::string> reported_cycles;
+            std::unordered_set<std::string> reported_stacks;
+            std::unordered_set<std::string> on_stack;
+            std::vector<std::string> path;
+            path.reserve(32);
+
+            auto dfs = [&](auto &&self, const std::string &node, uint64_t accum_stack, int depth) -> void {
+                if (depth > 32) {
+                    return;
+                }
+                const uint64_t self_bytes = fn_stack_bytes.contains(node) ? fn_stack_bytes.at(node) : 0u;
+                const uint64_t next_stack = accum_stack + self_bytes;
+                path.push_back(node);
+                on_stack.insert(node);
+
+                if (next_stack > kWorstCaseStackLimitBytes && reported_stacks.insert(path.front()).second) {
+                    std::string chain;
+                    for (size_t i = 0; i < path.size(); ++i) {
+                        if (i > 0) {
+                            chain += " -> ";
+                        }
+                        chain += path[i];
+                    }
+                    PerfFinding pf;
+                    pf.category = PerfCategory::L1L3Locality;
+                    pf.severity = PerfSeverity::High;
+                    pf.rule_id = "perf/worst-case-stack-depth";
+                    pf.title = "Cross-TU call chain exceeds stack depth budget";
+                    pf.function_or_type = path.front();
+                    pf.file = fn_file.contains(node) ? fn_file.at(node) : std::string{};
+                    pf.line = fn_line.contains(node) ? fn_line.at(node) : 0u;
+                    pf.impact_score = 75u;
+                    pf.detail = "Estimated cumulative stack " + std::to_string(next_stack) + "B (limit " +
+                                std::to_string(kWorstCaseStackLimitBytes) + "B) along: " + chain;
+                    pf.recommendation =
+                        "Move large local buffers to heap/arena or break up deep synchronous call chains.";
+                    out.push_back(std::move(pf));
+                }
+
+                if (const auto it = call_adj.find(node); it != call_adj.end()) {
+                    for (const std::string &callee : it->second) {
+                        if (on_stack.contains(callee)) {
+                            const std::string ckey = node + '\x1f' + callee;
+                            if (reported_cycles.insert(ckey).second) {
+                                PerfFinding pf;
+                                pf.category = PerfCategory::L1L3Locality;
+                                pf.severity = PerfSeverity::Medium;
+                                pf.rule_id = "call-graph/recursion-cycle";
+                                pf.title = "Recursion cycle detected in cross-TU call graph";
+                                pf.function_or_type = callee;
+                                pf.file = fn_file.contains(callee) ? fn_file.at(callee) : std::string{};
+                                pf.line = fn_line.contains(callee) ? fn_line.at(callee) : 0u;
+                                pf.impact_score = 45u;
+                                pf.detail = "Call cycle involves '" + node + "' -> '" + callee +
+                                            "' (worst-case stack depth is unbounded without an explicit bound).";
+                                pf.recommendation =
+                                    "Convert recursion to an explicit iterative stack/loop or enforce a depth cap.";
+                                out.push_back(std::move(pf));
+                            }
+                            continue;
+                        }
+                        self(self, callee, next_stack, depth + 1);
+                    }
+                }
+
+                on_stack.erase(node);
+                path.pop_back();
+            };
+
+            for (const auto &kv : call_adj) {
+                dfs(dfs, kv.first, 0u, 0);
+            }
+        }
     }
 
 } // namespace traceql

@@ -1,5 +1,11 @@
 #include "traceql_artifact/artifact_builtins.h"
 
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <unordered_map>
+
 namespace traceql {
 
     namespace {
@@ -139,6 +145,171 @@ namespace traceql {
             return res;
         }
 
+        BuiltinPassResult runSbomPass(const ArtifactContext &ctx, const nlohmann::json &options) {
+            BuiltinPassResult res;
+            const std::string out_path = options.value("output", ctx.artifact_path + ".cdx.json");
+            const std::string app_name = std::filesystem::path(ctx.artifact_path).filename().string();
+
+            nlohmann::json components = nlohmann::json::array();
+            for (const ResolvedLibDeps &lib : ctx.deps.libs_by_name) {
+                nlohmann::json comp = {
+                    {"type", "library"},
+                    {"name", lib.soname},
+                    {"scope", "required"},
+                    {"properties",
+                     nlohmann::json::array({
+                         {{"name", "traceql:origin"},
+                          {"value", lib.origin == DepOrigin::ProjectShared ? "project" : "external"}},
+                         {{"name", "traceql:imported_symbols"}, {"value", std::to_string(lib.symbols.size())}},
+                     })},
+                };
+                if (!lib.resolved_path.empty()) {
+                    comp["properties"].push_back({{"name", "traceql:resolved_path"}, {"value", lib.resolved_path}});
+                    std::error_code ec;
+                    if (std::filesystem::is_regular_file(lib.resolved_path, ec)) {
+                        const std::string lib_sha = computeFileSha256(lib.resolved_path);
+                        if (!lib_sha.empty()) {
+                            comp["hashes"] = nlohmann::json::array({{{"alg", "SHA-256"}, {"content", lib_sha}}});
+                        }
+                    }
+                }
+                components.push_back(std::move(comp));
+            }
+
+            nlohmann::json bom = {
+                {"bomFormat", "CycloneDX"},
+                {"specVersion", "1.5"},
+                {"version", 1},
+                {"metadata",
+                 {
+                     {"tools", nlohmann::json::array({{{"vendor", "TraceQL"}, {"name", "traceql"}}})},
+                     {"component",
+                      {
+                          {"type", "application"},
+                          {"name", app_name},
+                          {"hashes", nlohmann::json::array({{{"alg", "SHA-256"}, {"content", ctx.sha256}}})},
+                          {"properties",
+                           nlohmann::json::array({
+                               {{"name", "traceql:format"}, {"value", ctx.format}},
+                               {{"name", "traceql:arch"}, {"value", ctx.arch}},
+                               {{"name", "traceql:size_bytes"}, {"value", std::to_string(ctx.size_bytes)}},
+                           })},
+                      }},
+                 }},
+                {"components", std::move(components)},
+            };
+
+            const std::filesystem::path out_fs(out_path);
+            if (out_fs.has_parent_path()) {
+                std::error_code ec;
+                std::filesystem::create_directories(out_fs.parent_path(), ec);
+            }
+            std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
+            if (!ofs.is_open()) {
+                res.ok = false;
+                res.summary = "failed to write SBOM: " + out_path;
+                return res;
+            }
+            ofs << bom.dump(2) << '\n';
+            res.summary = "CycloneDX 1.5 (" + std::to_string(ctx.deps.libs_by_name.size()) + " components) -> " +
+                          out_fs.filename().string();
+            return res;
+        }
+
+        BuiltinPassResult runSizeDiffPass(const ArtifactContext &ctx, const nlohmann::json &options) {
+            BuiltinPassResult res;
+            const std::string baseline_path = options.value("baseline", std::string{});
+            const bool write_baseline = options.value("writeBaseline", false);
+            if (baseline_path.empty()) {
+                res.ok = false;
+                res.summary = "size-diff requires 'baseline' path";
+                return res;
+            }
+
+            nlohmann::json current_sections = nlohmann::json::object();
+            for (const ArtifactSectionInfo &sec : ctx.sections) {
+                current_sections[sec.name] = sec.size_bytes;
+            }
+            const nlohmann::json snapshot = {
+                {"size_bytes", ctx.size_bytes},
+                {"sections", current_sections},
+            };
+
+            std::error_code ec;
+            if (write_baseline || !std::filesystem::is_regular_file(baseline_path, ec)) {
+                const std::filesystem::path bp(baseline_path);
+                if (bp.has_parent_path()) {
+                    std::filesystem::create_directories(bp.parent_path(), ec);
+                }
+                std::ofstream ofs(baseline_path, std::ios::binary | std::ios::trunc);
+                if (!ofs.is_open()) {
+                    res.ok = false;
+                    res.summary = "failed to write size baseline: " + baseline_path;
+                    return res;
+                }
+                ofs << snapshot.dump(2) << '\n';
+                res.summary = "baseline written (" + std::to_string(ctx.size_bytes) + "B)";
+                return res;
+            }
+
+            std::ifstream ifs(baseline_path, std::ios::binary);
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            const nlohmann::json base = nlohmann::json::parse(ss.str(), nullptr, false);
+            if (base.is_discarded() || !base.is_object()) {
+                res.ok = false;
+                res.summary = "invalid size baseline JSON: " + baseline_path;
+                return res;
+            }
+
+            const int64_t base_total = static_cast<int64_t>(base.value("size_bytes", uint64_t{0}));
+            const int64_t cur_total = static_cast<int64_t>(ctx.size_bytes);
+            const int64_t total_delta = cur_total - base_total;
+            const double total_pct =
+                base_total > 0 ? (static_cast<double>(total_delta) * 100.0 / static_cast<double>(base_total)) : 0.0;
+
+            const uint64_t max_delta_bytes = options.value("maxDeltaBytes", uint64_t{0});
+            const double max_delta_pct = options.value("maxDeltaPct", 0.0);
+            const uint64_t max_text_delta_bytes = options.value("maxTextDeltaBytes", uint64_t{0});
+            const double max_text_delta_pct = options.value("maxTextDeltaPct", 0.0);
+
+            auto checkGrowth = [&](const std::string &label, int64_t delta, double pct, uint64_t limit_b,
+                                   double limit_pct) {
+                if (delta <= 0) {
+                    return;
+                }
+                const bool over_bytes = (limit_b > 0 && static_cast<uint64_t>(delta) > limit_b);
+                const bool over_pct = (limit_pct > 0.0 && pct > limit_pct);
+                if (over_bytes || over_pct) {
+                    res.ok = false;
+                    res.findings.push_back(makeArtifactFinding(
+                        PerfSeverity::High, "artifact/size-regression",
+                        "Binary size regression in " + label, ctx.artifact_path,
+                        label + " grew by +" + std::to_string(delta) + "B (+" +
+                            std::to_string(static_cast<int>(std::lround(pct * 10.0)) / 10.0) + "%) vs baseline.",
+                        "Inspect template instantiations, new dependencies, or compile flags.", 75u));
+                }
+            };
+
+            checkGrowth("total", total_delta, total_pct, max_delta_bytes, max_delta_pct);
+
+            int64_t text_delta = 0;
+            if (base.contains("sections") && base["sections"].is_object()) {
+                const uint64_t base_text = base["sections"].value(".text", uint64_t{0});
+                const uint64_t cur_text = ctx.sectionSize(".text");
+                text_delta = static_cast<int64_t>(cur_text) - static_cast<int64_t>(base_text);
+                const double text_pct =
+                    base_text > 0 ? (static_cast<double>(text_delta) * 100.0 / static_cast<double>(base_text)) : 0.0;
+                checkGrowth(".text", text_delta, text_pct, max_text_delta_bytes, max_text_delta_pct);
+            }
+
+            auto fmtDelta = [](int64_t d) {
+                return (d >= 0 ? "+" : "") + std::to_string(d) + "B";
+            };
+            res.summary = "total " + fmtDelta(total_delta) + ", .text " + fmtDelta(text_delta);
+            return res;
+        }
+
     } // namespace
 
     BuiltinPassResult runBuiltinArtifactPass(const std::string &use_name, const ArtifactContext &ctx,
@@ -151,6 +322,12 @@ namespace traceql {
         }
         if (use_name == "hardening") {
             return runHardeningPass(ctx, options);
+        }
+        if (use_name == "sbom") {
+            return runSbomPass(ctx, options);
+        }
+        if (use_name == "size-diff") {
+            return runSizeDiffPass(ctx, options);
         }
         BuiltinPassResult res;
         res.ok = false;

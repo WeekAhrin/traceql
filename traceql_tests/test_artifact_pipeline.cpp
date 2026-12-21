@@ -1,6 +1,8 @@
 #include "traceql_artifact/artifact_builtins.h"
 #include "traceql_artifact/artifact_pipeline.h"
 
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -54,6 +56,50 @@ namespace traceql::test {
         EXPECT_EQ(cfg.passes[2].stage, ArtifactStage::Test);
         EXPECT_EQ(cfg.passes[1].profiles.size(), 1u);
         EXPECT_EQ(cfg.passes[1].profiles[0], "release");
+    }
+
+    TEST(ArtifactPipelineTest, GeneratesCycloneDxSbomAndDetectsSizeRegression) {
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "traceql_sbom_sizediff_test";
+        std::filesystem::create_directories(dir);
+        const std::filesystem::path sbom_path = dir / "app.cdx.json";
+        const std::filesystem::path base_path = dir / "size.json";
+
+        ArtifactContext ctx;
+        ctx.artifact_path = (dir / "demo_app").string();
+        ctx.format = "elf";
+        ctx.arch = "x86-64";
+        ctx.size_bytes = 10000;
+        ctx.sha256 = "deadbeef";
+        ctx.sections.push_back({".text", 2000});
+        ResolvedLibDeps lib;
+        lib.soname = "libc.so.6";
+        lib.origin = DepOrigin::External;
+        lib.symbols = {"printf", "malloc"};
+        ctx.deps.libs_by_name.push_back(std::move(lib));
+
+        const BuiltinPassResult sbom_res = runBuiltinArtifactPass("sbom", ctx, nlohmann::json{{"output", sbom_path.string()}});
+        EXPECT_TRUE(sbom_res.ok);
+        std::ifstream sifs(sbom_path);
+        const nlohmann::json bom = nlohmann::json::parse(sifs);
+        EXPECT_EQ(bom["bomFormat"], "CycloneDX");
+        EXPECT_EQ(bom["specVersion"], "1.5");
+        ASSERT_EQ(bom["components"].size(), 1u);
+        EXPECT_EQ(bom["components"][0]["name"], "libc.so.6");
+
+        const BuiltinPassResult w_res =
+            runBuiltinArtifactPass("size-diff", ctx, nlohmann::json{{"baseline", base_path.string()}, {"writeBaseline", true}});
+        EXPECT_TRUE(w_res.ok);
+
+        ctx.size_bytes = 14000;
+        ctx.sections[0].size_bytes = 3500;
+        const BuiltinPassResult d_res = runBuiltinArtifactPass(
+            "size-diff", ctx,
+            nlohmann::json{{"baseline", base_path.string()}, {"maxDeltaBytes", 1024}, {"maxTextDeltaBytes", 512}});
+        EXPECT_FALSE(d_res.ok);
+        EXPECT_EQ(d_res.findings.size(), 2u);
+        EXPECT_EQ(d_res.findings[0].rule_id, "artifact/size-regression");
+
+        std::filesystem::remove_all(dir);
     }
 
 } // namespace traceql::test
