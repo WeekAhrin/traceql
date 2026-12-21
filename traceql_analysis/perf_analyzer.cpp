@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <map>
 #include <sstream>
+#include <unordered_set>
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
@@ -523,6 +524,29 @@ namespace traceql {
         report.total_calls = total_calls;
         report.total_structs = structs.size();
         report.total_functions = funcs.size();
+
+        // Deduplicate findings across AST, IR, shader, and codegen passes by canonical identity.
+        {
+            std::vector<PerfFinding> deduped;
+            deduped.reserve(perf_findings.size());
+            std::unordered_set<std::string> seen_keys;
+            seen_keys.reserve(perf_findings.size() * 2 + 1);
+            for (auto &f : perf_findings) {
+                std::string key;
+                key.reserve(f.rule_id.size() + f.file.size() + f.function_or_type.size() + 24);
+                key.append(f.rule_id);
+                key.push_back('|');
+                key.append(f.file);
+                key.push_back('|');
+                key.append(std::to_string(f.line));
+                key.push_back('|');
+                key.append(f.function_or_type);
+                if (seen_keys.insert(std::move(key)).second) {
+                    deduped.push_back(std::move(f));
+                }
+            }
+            perf_findings = std::move(deduped);
+        }
 
         uint32_t cache_penalty = 0;
         uint32_t branch_penalty = 0;

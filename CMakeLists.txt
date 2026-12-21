@@ -93,7 +93,11 @@ set(TRACEQL_EXTRA_ANALYSIS_INCLUDES "")
 set(TRACEQL_EXTRA_ANALYSIS_LIBS "")
 
 if(TRACEQL_ENABLE_GPU)
-    list(APPEND TRACEQL_ANALYSIS_SOURCES traceql_shader/shader_analyzer.cpp)
+    list(APPEND TRACEQL_ANALYSIS_SOURCES
+        traceql_shader/shader_analyzer.cpp
+        traceql_shader/spirv_analyzer.cpp
+        traceql_shader/shader_source_analyzer.cpp
+    )
     set(TRACEQL_HAS_GPU_ANALYZER_VAL 1)
 
     # Optional KhronosGroup/SPIRV-Reflect (local vendored copy or FetchContent when TRACEQL_FETCH_GPU_DEPS=ON)
@@ -342,6 +346,9 @@ endif()
 add_executable(traceql
     traceql_cli/main.cpp
     traceql_cli/cli_runner.cpp
+    traceql_cli/cli_rail.cpp
+    traceql_cli/cli_init.cpp
+    traceql_cli/cli_profile.cpp
     traceql_cli/depfile_parser.cpp
     traceql_cli/tu_cache.cpp
     traceql_cli/git_diff.cpp

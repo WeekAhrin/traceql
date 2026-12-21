@@ -1072,6 +1072,7 @@ namespace traceql {
                 const bool is_cxx_method = isCxxMethodName(caller_name);
                 std::string spill_details;
                 uint32_t max_overflow = 0;
+                bool emitted_specific_abi_spill = false;
 
                 for (const AbiProfile &prof : target_abis) {
                     uint32_t int_count = 0;
@@ -1153,6 +1154,7 @@ namespace traceql {
                     // Per-ABI targeted rules (domain: "cpu", target: prof.name)
                     if (prof.name == "sysv-amd64") {
                         if (int_count > prof.int_regs) {
+                            const size_t before = perf_findings.size();
                             emitSinglePerfFinding(
                                 perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "sysv-amd64",
                                 PerfCategory::L1L3Locality, PerfSeverity::Medium, "abi/sysv-int-arg-spill",
@@ -1162,8 +1164,12 @@ namespace traceql {
                                     std::to_string(prof.int_regs) + ", +" +
                                     std::to_string(int_count - prof.int_regs) + " stack)",
                                 "Group parameters into a struct passed by const ref/pointer to stay within 6 GPRs.");
+                            if (perf_findings.size() > before) {
+                                emitted_specific_abi_spill = true;
+                            }
                         }
                         if (fp_count > prof.fp_regs) {
+                            const size_t before = perf_findings.size();
                             emitSinglePerfFinding(
                                 perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "sysv-amd64",
                                 PerfCategory::L1L3Locality, PerfSeverity::Medium, "abi/sysv-xmm-arg-spill",
@@ -1173,10 +1179,14 @@ namespace traceql {
                                     std::to_string(prof.fp_regs) + ", +" +
                                     std::to_string(fp_count - prof.fp_regs) + " stack)",
                                 "Pack scalar float parameters into a compact struct passed by const ref.");
+                            if (perf_findings.size() > before) {
+                                emitted_specific_abi_spill = true;
+                            }
                         }
                     } else if (prof.name == "win64") {
                         const uint32_t total = int_count + fp_count;
                         if (total > prof.int_regs) {
+                            const size_t before = perf_findings.size();
                             emitSinglePerfFinding(
                                 perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "win64",
                                 PerfCategory::L1L3Locality, PerfSeverity::Medium, "abi/win64-shared-slot-spill",
@@ -1186,6 +1196,9 @@ namespace traceql {
                                     std::to_string(prof.int_regs) + ", +" +
                                     std::to_string(total - prof.int_regs) + " stack)",
                                 "Win64 shares 4 slots between int and FP args; group parameters into a struct by const ref.");
+                            if (perf_findings.size() > before) {
+                                emitted_specific_abi_spill = true;
+                            }
                         }
                         const bool is_internal_or_inline =
                             F.hasLocalLinkage() || F.hasFnAttribute(llvm::Attribute::InlineHint);
@@ -1206,6 +1219,7 @@ namespace traceql {
                         }
                     } else if (prof.name == "aapcs64") {
                         if (int_count > prof.int_regs) {
+                            const size_t before = perf_findings.size();
                             emitSinglePerfFinding(
                                 perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "aapcs64",
                                 PerfCategory::L1L3Locality, PerfSeverity::Medium, "abi/aapcs64-int-arg-spill",
@@ -1215,8 +1229,12 @@ namespace traceql {
                                     std::to_string(prof.int_regs) + ", +" +
                                     std::to_string(int_count - prof.int_regs) + " stack)",
                                 "Group parameters into a struct passed by const ref/pointer to stay within x0-x7.");
+                            if (perf_findings.size() > before) {
+                                emitted_specific_abi_spill = true;
+                            }
                         }
                         if (fp_count > prof.fp_regs) {
+                            const size_t before = perf_findings.size();
                             emitSinglePerfFinding(
                                 perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "aapcs64",
                                 PerfCategory::L1L3Locality, PerfSeverity::Medium, "abi/aapcs64-fp-arg-spill",
@@ -1226,11 +1244,14 @@ namespace traceql {
                                     std::to_string(prof.fp_regs) + ", +" +
                                     std::to_string(fp_count - prof.fp_regs) + " stack)",
                                 "Pack scalar FP parameters into a struct passed by const ref to stay within v0-v7.");
+                            if (perf_findings.size() > before) {
+                                emitted_specific_abi_spill = true;
+                            }
                         }
                     }
                 }
 
-                if (!spill_details.empty()) {
+                if (!spill_details.empty() && !emitted_specific_abi_spill) {
                     PerfFinding pf;
                     pf.category = PerfCategory::L1L3Locality;
                     pf.severity = (max_overflow >= 3) ? PerfSeverity::High : PerfSeverity::Medium;
@@ -1996,19 +2017,22 @@ namespace traceql {
                                 ((fn_metric.is_hot_named || has_loops) ? ", hot/looping" : "") + ")";
                     pf.recommendation =
                         "Move large local buffers to heap/arena or reusable scratch storage to reduce stack pressure and L1d thrashing.";
+                    const size_t before_stack_frame = perf_findings.size();
                     emitPerfFinding(perf_findings, std::move(pf), rules, &fail_build_count,
                                     TargetDomain::Cpu, "*");
-                    emitSinglePerfFinding(
-                        perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "*",
-                        PerfCategory::L1L3Locality,
-                        (total_static_alloca_bytes > thresholds.max_stack_alloca_bytes) ? PerfSeverity::High
-                                                                                        : PerfSeverity::Medium,
-                        "cpp/stack-frame-bloat", "Cumulative stack frame exceeds budget", caller_name,
-                        fn_metric.file, fn_metric.line, 0,
-                        (total_static_alloca_bytes > thresholds.max_stack_alloca_bytes) ? 65u : 40u,
-                        "Cumulative static allocas total " + std::to_string(total_static_alloca_bytes) +
-                            " bytes (limit " + std::to_string(stack_limit) + " bytes)",
-                        "Move large local buffers to heap/arena or reusable scratch storage.");
+                    if (perf_findings.size() == before_stack_frame) {
+                        emitSinglePerfFinding(
+                            perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "*",
+                            PerfCategory::L1L3Locality,
+                            (total_static_alloca_bytes > thresholds.max_stack_alloca_bytes) ? PerfSeverity::High
+                                                                                            : PerfSeverity::Medium,
+                            "cpp/stack-frame-bloat", "Cumulative stack frame exceeds budget", caller_name,
+                            fn_metric.file, fn_metric.line, 0,
+                            (total_static_alloca_bytes > thresholds.max_stack_alloca_bytes) ? 65u : 40u,
+                            "Cumulative static allocas total " + std::to_string(total_static_alloca_bytes) +
+                                " bytes (limit " + std::to_string(stack_limit) + " bytes)",
+                            "Move large local buffers to heap/arena or reusable scratch storage.");
+                    }
                 }
 
                 if (!fn_has_non_asm_call && first_redzone_asm != nullptr) {

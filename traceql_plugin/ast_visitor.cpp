@@ -2145,39 +2145,50 @@ namespace traceql {
             current_fn_return_type_ = prev_fn_return_type;
 
             if (has_current_fn_perf_) {
-                if (current_fn_perf_.unhinted_loop_branches >= 3) {
-                    PerfFinding pf;
-                    pf.category = PerfCategory::BranchMispredict;
-                    pf.severity = (current_fn_perf_.unhinted_loop_branches >= 6) ? PerfSeverity::High
-                                                                                 : PerfSeverity::Medium;
-                    pf.rule_id = "TQL-BR-001";
-                    pf.title = "Unhinted branches in loop";
-                    pf.function_or_type = current_fn_perf_.name;
-                    pf.file = current_fn_perf_.file;
-                    pf.line = current_fn_perf_.line;
-                    pf.impact_score = (current_fn_perf_.unhinted_loop_branches >= 6) ? 70u : 45u;
-                    pf.detail = std::to_string(current_fn_perf_.unhinted_loop_branches) +
-                                " unhinted if-statement(s) inside loop(s)";
-                    pf.recommendation =
-                        "Add [[likely]]/[[unlikely]] hints, branchless select, or hoist invariant checks.";
-                    perf_findings_.push_back(std::move(pf));
+                if (current_fn_perf_.unhinted_loop_branches >= 3 &&
+                    rules_.isRuleEnabled("branch/mispredict-loop")) {
+                    const PerfSeverity default_sev =
+                        (current_fn_perf_.unhinted_loop_branches >= 6) ? PerfSeverity::High : PerfSeverity::Medium;
+                    const std::string_view default_sev_str =
+                        (current_fn_perf_.unhinted_loop_branches >= 6) ? "high" : "medium";
+                    const std::string_view eff_sev =
+                        rules_.effectiveSeverity("branch/mispredict-loop", default_sev_str);
+                    if (eff_sev != "off") {
+                        PerfFinding pf;
+                        pf.category = PerfCategory::BranchMispredict;
+                        pf.severity = perfSeverityFromString(eff_sev, default_sev);
+                        pf.rule_id = "branch/mispredict-loop";
+                        pf.title = "Unhinted branches in loop";
+                        pf.function_or_type = current_fn_perf_.name;
+                        pf.file = current_fn_perf_.file;
+                        pf.line = current_fn_perf_.line;
+                        pf.impact_score = (current_fn_perf_.unhinted_loop_branches >= 6) ? 70u : 45u;
+                        pf.detail = std::to_string(current_fn_perf_.unhinted_loop_branches) +
+                                    " unhinted if-statement(s) inside loop(s)";
+                        pf.recommendation =
+                            "Add [[likely]]/[[unlikely]] hints, branchless select, or hoist invariant checks.";
+                        perf_findings_.push_back(std::move(pf));
+                    }
                 }
                 if ((current_fn_perf_.loop_depth > 0 || current_fn_perf_.unhinted_loop_branches >= 2 ||
                      current_fn_perf_.hot_alloc_sites > 0 || current_fn_perf_.is_hot_named) &&
-                    !current_fn_perf_.has_trace_zone) {
-                    PerfFinding pf;
-                    pf.category = PerfCategory::TraceCoverage;
-                    pf.severity = PerfSeverity::Low;
-                    pf.rule_id = "TQL-TRACE-001";
-                    pf.title = "Hot/looping function lacks trace zone";
-                    pf.function_or_type = current_fn_perf_.name;
-                    pf.file = current_fn_perf_.file;
-                    pf.line = current_fn_perf_.line;
-                    pf.impact_score = 15u;
-                    pf.detail = "Non-trivial hot/looping function has no Tracy/TraceQL instrumentation";
-                    pf.recommendation =
-                        "Add ZoneScoped or enable -traceql-auto-trace for automatic zone instrumentation.";
-                    perf_findings_.push_back(std::move(pf));
+                    !current_fn_perf_.has_trace_zone && rules_.isRuleEnabled("trace/missing-hot-zone")) {
+                    const std::string_view eff_sev = rules_.effectiveSeverity("trace/missing-hot-zone", "low");
+                    if (eff_sev != "off") {
+                        PerfFinding pf;
+                        pf.category = PerfCategory::TraceCoverage;
+                        pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Low);
+                        pf.rule_id = "trace/missing-hot-zone";
+                        pf.title = "Hot/looping function lacks trace zone";
+                        pf.function_or_type = current_fn_perf_.name;
+                        pf.file = current_fn_perf_.file;
+                        pf.line = current_fn_perf_.line;
+                        pf.impact_score = 15u;
+                        pf.detail = "Non-trivial hot/looping function has no Tracy/TraceQL instrumentation";
+                        pf.recommendation =
+                            "Add ZoneScoped or enable -traceql-auto-trace for automatic zone instrumentation.";
+                        perf_findings_.push_back(std::move(pf));
+                    }
                 }
                 if (rules_.isRuleEnabled("abi/non-trivial-byval-pass") &&
                     !llvm::isa<clang::CXXConstructorDecl>(FD) && !llvm::isa<clang::CXXDestructorDecl>(FD) &&
@@ -2549,21 +2560,26 @@ namespace traceql {
             perf_findings_.push_back(std::move(pf));
         }
 
-        if (size_bytes > 64 && field_count >= 4) {
-            PerfFinding pf;
-            pf.category = PerfCategory::CacheLineSplit;
-            pf.severity = (cache_lines > 2) ? PerfSeverity::High : PerfSeverity::Medium;
-            pf.rule_id = "TQL-CACHE-002";
-            pf.title = "Struct spans multiple 64B cache lines";
-            pf.function_or_type = slm.name;
-            pf.file = slm.file;
-            pf.line = slm.line;
-            pf.column = col;
-            pf.impact_score = std::min<uint32_t>(80u, 30u + cache_lines * 10u);
-            pf.detail = "Struct size=" + std::to_string(size_bytes) + "B spans " + std::to_string(cache_lines) +
-                        " cache lines across " + std::to_string(field_count) + " fields";
-            pf.recommendation = "Split hot/cold fields (SoA) or pack hot fields into the first 64B cache line.";
-            perf_findings_.push_back(std::move(pf));
+        if (size_bytes > 64 && field_count >= 4 && rules_.isRuleEnabled("cache/struct-padding")) {
+            const PerfSeverity default_sev = (cache_lines > 2) ? PerfSeverity::High : PerfSeverity::Medium;
+            const std::string_view default_sev_str = (cache_lines > 2) ? "high" : "medium";
+            const std::string_view eff_sev = rules_.effectiveSeverity("cache/struct-padding", default_sev_str);
+            if (eff_sev != "off") {
+                PerfFinding pf;
+                pf.category = PerfCategory::CacheLineSplit;
+                pf.severity = perfSeverityFromString(eff_sev, default_sev);
+                pf.rule_id = "cache/struct-padding";
+                pf.title = "Struct spans multiple 64B cache lines";
+                pf.function_or_type = slm.name;
+                pf.file = slm.file;
+                pf.line = slm.line;
+                pf.column = col;
+                pf.impact_score = std::min<uint32_t>(80u, 30u + cache_lines * 10u);
+                pf.detail = "Struct size=" + std::to_string(size_bytes) + "B spans " + std::to_string(cache_lines) +
+                            " cache lines across " + std::to_string(field_count) + " fields";
+                pf.recommendation = "Split hot/cold fields (SoA) or pack hot fields into the first 64B cache line.";
+                perf_findings_.push_back(std::move(pf));
+            }
         }
 
         if (rules_.isRuleEnabled("cache/false-sharing-risk")) {
