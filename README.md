@@ -1,6 +1,6 @@
 # TraceQL
 
-C++20/23/26 static, LLVM IR, and runtime profiler for performance, GPU telemetry, automatic instrumentation, and security analysis. TraceQL combines a Clang AST plugin (`TraceQL.so`), a post-optimization LLVM IR pass (`TraceQLIR.so`), a zero-alloc runtime (`TraceQLRuntime`), a cross-TU aggregator, and a native CLI (`traceql`) with incremental `.traceql/cache` caching.
+Static, LLVM IR, shader, post-codegen, and runtime profiler for performance, GPU telemetry, automatic instrumentation, and security analysis. Built with C++20; analyzes **C** and **C++11/14/17/20/23/26/29** codebases supported by Clang/LLVM. TraceQL combines a Clang AST plugin (`TraceQL.so`), a post-optimization LLVM IR pass (`TraceQLIR.so`), a shader analyzer (`traceql_shader`), a post-codegen analyzer (`traceql_codegen`), a zero-alloc runtime (`TraceQLRuntime`), and a native CLI (`traceql`) with incremental `.traceql/cache` caching.
 
 ## Capabilities
 
@@ -20,7 +20,7 @@ C++20/23/26 static, LLVM IR, and runtime profiler for performance, GPU telemetry
 - `traceql_codegen/` — Post-codegen machine-code analyzer (`llvm-objdump`/`objdump`, optional `llvm-mca`, optional `Zydis` x86-64 and `Capstone` ARM64 byte decoders)
 - `traceql_runtime/` — Zero-alloc `TraceQLRuntime` static library for CPU auto-trace zones, hardware PMU counters, GPU/shader telemetry (`__traceql_gpu_frame`, `__traceql_gpu_pass`, `__traceql_gpu_shader_enter`/`exit`), and optional Tracy bridge
 - `cmake/` — `TraceQL.cmake` helper (`traceql_attach`) for incremental Ninja/CMake/CTest integration
-- `.github/workflows/` — Reusable `traceql-template.yml` CI workflow (SARIF + `--baseline -Werror`)
+- `traceql_docs/ci/` — Reusable `traceql-template.yml` GitHub Actions workflow (copy to your repo's `.github/workflows/traceql.yml`)
 - `traceql_cli/` — Native C++20 parallel runner with SHA-256 + `.d` depfile incremental caching, `--diff-base` PR filtering, `--merge` mode, `--emit-patch` FixIt diff generator, `--bolt` LBR post-link optimization, and executive report output
 - `traceql_tests/` — GoogleTest/GoogleMock test suite (`test_traceql`)
 - `traceql_docs/` — Usage and output format documentation
