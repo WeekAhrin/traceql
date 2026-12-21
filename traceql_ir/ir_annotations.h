@@ -2,6 +2,7 @@
 
 #include "traceql_interpose/interpose_config.h"
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -20,6 +21,8 @@ namespace traceql::ir_internal {
         bool force_trace{false};
         bool no_alloc{false};
         bool no_interpose{false};
+        uint64_t max_stack_bytes{0};  ///< 0 = use global threshold.
+        uint64_t max_icache_bytes{0}; ///< 0 = disabled.
         std::vector<std::string> suppressed_rules;
 
         [[nodiscard]] bool isRuleSuppressed(const std::string &rule_id) const noexcept;

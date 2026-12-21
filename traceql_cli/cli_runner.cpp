@@ -675,6 +675,12 @@ namespace traceql {
                 return 1;
             }
         }
+        if (opts.apply_fixes) {
+            const size_t fixed = PerfAnalyzer::applyFixIts(report);
+            if (!opts.compact) {
+                std::cout << "  fix          applied " << fixed << " edit(s)\n";
+            }
+        }
         if (!opts.emit_patch_path.empty()) {
             const std::string patch_content = PerfAnalyzer::generateUnifiedPatch(report);
             if (!writeTextFile(opts.emit_patch_path, patch_content, "unified patch")) {

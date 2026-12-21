@@ -462,4 +462,74 @@ namespace traceql {
         return out.str();
     }
 
+    size_t PerfAnalyzer::applyFixIts(const ProgramReport &report) {
+        std::map<std::string, std::vector<FixItEdit>> edits_by_file;
+        for (const PerfFinding &pf : report.perf_findings) {
+            for (const FixItEdit &fx : pf.fixits) {
+                if (fx.file.empty() || fx.line == 0 || fx.find_text.empty() || fx.find_text == fx.replace_text) {
+                    continue;
+                }
+                edits_by_file[fx.file].push_back(fx);
+            }
+        }
+
+        size_t total_applied = 0;
+        for (auto &[file_path, edits] : edits_by_file) {
+            std::ifstream ifs(file_path, std::ios::binary);
+            if (!ifs.is_open()) {
+                continue;
+            }
+            std::vector<std::string> lines;
+            std::string line_buf;
+            while (std::getline(ifs, line_buf)) {
+                lines.push_back(std::move(line_buf));
+            }
+            ifs.close();
+            if (lines.empty()) {
+                continue;
+            }
+
+            std::sort(edits.begin(), edits.end(), [](const FixItEdit &a, const FixItEdit &b) {
+                return a.line < b.line;
+            });
+
+            std::unordered_map<size_t, bool> touched;
+            size_t file_edits = 0;
+            for (const FixItEdit &fx : edits) {
+                if (fx.line == 0 || fx.line > lines.size()) {
+                    continue;
+                }
+                const size_t idx = static_cast<size_t>(fx.line - 1);
+                if (touched.contains(idx)) {
+                    continue;
+                }
+                std::string &orig = lines[idx];
+                if (!fx.replace_text.empty() && orig.find(fx.replace_text) != std::string::npos) {
+                    continue;
+                }
+                const size_t pos = orig.find(fx.find_text);
+                if (pos == std::string::npos || orig.find(fx.find_text, pos + 1) != std::string::npos) {
+                    continue;
+                }
+                orig.replace(pos, fx.find_text.size(), fx.replace_text);
+                touched.emplace(idx, true);
+                ++file_edits;
+            }
+            if (file_edits == 0) {
+                continue;
+            }
+            std::ofstream ofs(file_path, std::ios::binary | std::ios::trunc);
+            if (!ofs.is_open()) {
+                continue;
+            }
+            for (const std::string &l : lines) {
+                ofs << l << '\n';
+            }
+            if (ofs.good()) {
+                total_applied += file_edits;
+            }
+        }
+        return total_applied;
+    }
+
 } // namespace traceql

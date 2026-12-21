@@ -58,6 +58,7 @@ namespace traceql {
         std::string check_abi_path;
         std::string write_abi_path;
         bool build_time = false;
+        bool apply_fixes = false;
         std::string analyze_shaders_path;
         std::string analyze_binary_path;
         std::string project_build_dir;

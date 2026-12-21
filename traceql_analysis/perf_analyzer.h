@@ -168,6 +168,7 @@ namespace traceql {
         [[nodiscard]] static std::string toMarkdownReport(const ProgramReport &report);
         [[nodiscard]] static std::string toSarifReport(const ProgramReport &report);
         [[nodiscard]] static std::string generateUnifiedPatch(const ProgramReport &report);
+        static size_t applyFixIts(const ProgramReport &report);
     };
 
 } // namespace traceql

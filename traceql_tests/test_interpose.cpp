@@ -4,6 +4,8 @@
 #include "traceql_interpose/interpose_verifier.h"
 #endif
 
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 
 TEST(InterposeTest, ParsesDirectProxyAndTableRulesAndMatchesOverloads) {
@@ -121,4 +123,36 @@ TEST(AbiDiffTest, DetectsBreakingSizeAndPaddingDrift) {
 
     // Clean comparison yields zero findings.
     EXPECT_TRUE(checkAbiLayoutDrift({base_s}, {base_s}, "abi_base.json").empty());
+}
+
+TEST(FixItApplyTest, AppliesNonOverlappingFixItsInPlace) {
+    using namespace traceql;
+
+    const std::filesystem::path tmp_cpp =
+        std::filesystem::temp_directory_path() / "traceql_fixit_apply_test.cpp";
+    {
+        std::ofstream out(tmp_cpp);
+        out << "for (const auto item : items) {\n"
+            << "    use(item);\n"
+            << "}\n";
+    }
+
+    ProgramReport report;
+    PerfFinding pf;
+    pf.rule_id = "perf/copy-in-range-for";
+    FixItEdit fx;
+    fx.file = tmp_cpp.string();
+    fx.line = 1;
+    fx.find_text = "const auto item";
+    fx.replace_text = "const auto &item";
+    pf.fixits.push_back(std::move(fx));
+    report.perf_findings.push_back(std::move(pf));
+
+    EXPECT_EQ(PerfAnalyzer::applyFixIts(report), 1u);
+    std::ifstream in(tmp_cpp);
+    std::string first_line;
+    std::getline(in, first_line);
+    std::error_code ec;
+    std::filesystem::remove(tmp_cpp, ec);
+    EXPECT_EQ(first_line, "for (const auto &item : items) {");
 }

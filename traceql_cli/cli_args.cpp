@@ -57,6 +57,7 @@ namespace traceql {
                  << "  --check-abi <baseline.json>            Detect breaking struct size/align/padding drift\n"
                  << "  --write-abi <file.json>                Write current struct layout snapshot as ABI baseline\n"
                  << "  --build-time                           Report slowest TUs during --compile-commands\n"
+                 << "  --fix                                  Apply safe FixItEdit suggestions directly to source files\n"
                   << "  --filter <regex>                       Regex to include only matching TU file paths\n"
                   << "  --exclude <regex>                      Regex to exclude matching TU file paths\n"
                   << "  --jobs <N>                             Parallel worker threads (default: hardware concurrency)\n\n"
@@ -480,6 +481,8 @@ namespace traceql {
                 opts.write_abi_path = std::string(value);
             } else if (flag == "--build-time") {
                 opts.build_time = true;
+            } else if (flag == "--fix") {
+                opts.apply_fixes = true;
             } else if (flag == "--analyze-shaders") {
                 if (!needValue())
                     return false;

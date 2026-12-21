@@ -624,6 +624,37 @@ namespace traceql {
                         15u, "Non-trivial hot/looping function has no Tracy/TraceQL instrumentation",
                         "Add ZoneScoped or enable -traceql-auto-trace for automatic zone instrumentation.");
                 }
+                if (fn_ann != nullptr && fn_ann->max_stack_bytes > 0 &&
+                    st.total_static_alloca_bytes > fn_ann->max_stack_bytes) {
+                    emitSinglePerfFinding(
+                        perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "*",
+                        PerfCategory::L1L3Locality, PerfSeverity::Critical, "perf/stack-budget-exceeded",
+                        "Function exceeded traceql::max_stack budget", caller_name, fn_metric.file, fn_metric.line,
+                        0, 95u,
+                        "Static stack alloca " + std::to_string(st.total_static_alloca_bytes) +
+                            "B exceeds traceql::max_stack:" + std::to_string(fn_ann->max_stack_bytes) + "B.",
+                        "Move large buffers to heap/arena or static scratch storage.");
+                }
+                if (fn_ann != nullptr && fn_ann->max_icache_bytes > 0) {
+                    uint64_t est_bytes = 0;
+                    for (const llvm::BasicBlock &BB : F) {
+                        for (const llvm::Instruction &I : BB) {
+                            if (!I.isDebugOrPseudoInst()) {
+                                est_bytes += 4u;
+                            }
+                        }
+                    }
+                    if (est_bytes > fn_ann->max_icache_bytes) {
+                        emitSinglePerfFinding(
+                            perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "*",
+                            PerfCategory::L1L3Locality, PerfSeverity::Critical, "perf/icache-budget-exceeded",
+                            "Function exceeded traceql::max_icache budget", caller_name, fn_metric.file,
+                            fn_metric.line, 0, 90u,
+                            "Estimated code size ~" + std::to_string(est_bytes) +
+                                "B exceeds traceql::max_icache:" + std::to_string(fn_ann->max_icache_bytes) + "B.",
+                            "Outline cold branches or split the function to keep it within L1 I-cache.");
+                    }
+                }
                 if (fn_ann != nullptr && !fn_ann->suppressed_rules.empty()) {
                     perf_findings.erase(
                         std::remove_if(perf_findings.begin() + static_cast<std::ptrdiff_t>(pf_start),

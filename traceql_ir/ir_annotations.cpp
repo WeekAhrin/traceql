@@ -70,6 +70,16 @@ namespace traceql::ir_internal {
                 fa.no_interpose = true;
             } else if (tag.starts_with("traceql::suppress:")) {
                 fa.suppressed_rules.push_back(tag.substr(18).str());
+            } else if (tag.starts_with("traceql::max_stack:")) {
+                unsigned long long val = 0;
+                if (!tag.substr(19).getAsInteger(10, val)) {
+                    fa.max_stack_bytes = static_cast<uint64_t>(val);
+                }
+            } else if (tag.starts_with("traceql::max_icache:")) {
+                unsigned long long val = 0;
+                if (!tag.substr(20).getAsInteger(10, val)) {
+                    fa.max_icache_bytes = static_cast<uint64_t>(val);
+                }
             }
         }
         return result;
