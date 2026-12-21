@@ -1,5 +1,6 @@
 #include "traceql_ir/ir_pass.h"
 #include "traceql_ir/ir_annotations.h"
+#include "traceql_ir/ir_init_order.h"
 #include "traceql_ir/ir_internal.h"
 #include "traceql_interpose/ir_interpose_pass.h"
 
@@ -650,7 +651,8 @@ namespace traceql {
 
         const std::string out_path = resolveOutputPath();
         if (!out_path.empty()) {
-            if (!writeIrTelemetryJson(out_path, collector, perf_findings, function_metrics, fail_build_count)) {
+            const CrossTuLinkFacts link_facts = collectCrossTuLinkFacts(M);
+            if (!writeIrTelemetryJson(out_path, collector, perf_findings, function_metrics, fail_build_count, &link_facts)) {
                 llvm::errs() << "[traceql-ir] failed to write JSON output to: " << out_path << "\n";
             }
         }

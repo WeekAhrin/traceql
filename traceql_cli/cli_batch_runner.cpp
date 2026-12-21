@@ -240,8 +240,19 @@ namespace traceql {
             return 1;
         }
 
+        std::string effective_build_dir = opts.project_build_dir;
+        if (effective_build_dir.empty()) {
+            std::error_code cc_ec;
+            const std::filesystem::path cc_parent =
+                std::filesystem::weakly_canonical(opts.compile_commands, cc_ec).parent_path();
+            if (!cc_parent.empty() && cc_parent.filename() != "src") {
+                effective_build_dir = cc_parent.string();
+            }
+        }
+
         std::vector<TuJob> tu_jobs;
         std::unordered_set<std::string> seen_files;
+        size_t skipped_generated = 0;
         for (const auto &entry : cc_json) {
             if (!entry.is_object()) {
                 continue;
@@ -251,6 +262,10 @@ namespace traceql {
                 continue;
             }
             if (config.isPathExcluded(file)) {
+                continue;
+            }
+            if (!inc_re.has_value() && TraceqlConfig::isGeneratedPath(file, effective_build_dir)) {
+                ++skipped_generated;
                 continue;
             }
             if (inc_re.has_value() && !std::regex_search(file, *inc_re)) {

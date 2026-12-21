@@ -266,6 +266,45 @@ namespace traceql {
         return false;
     }
 
+    bool TraceqlConfig::isGeneratedPath(std::string_view path, std::string_view project_build_dir) noexcept {
+        if (path.empty()) {
+            return false;
+        }
+        const std::string norm = normalizeSlashes(path);
+        if (!project_build_dir.empty()) {
+            std::string norm_build = normalizeSlashes(project_build_dir);
+            while (norm_build.size() > 1 && norm_build.back() == '/') {
+                norm_build.pop_back();
+            }
+            if (!norm_build.empty() && norm.size() > norm_build.size() &&
+                norm.compare(0, norm_build.size(), norm_build) == 0 && norm[norm_build.size()] == '/') {
+                return true;
+            }
+        }
+        if (norm.find("/CMakeFiles/") != std::string::npos || norm.find("_autogen/") != std::string::npos ||
+            norm.find("/.cmake/") != std::string::npos) {
+            return true;
+        }
+        const size_t slash = norm.rfind('/');
+        const std::string_view base =
+            (slash == std::string::npos) ? std::string_view(norm) : std::string_view(norm).substr(slash + 1);
+        auto startsWith = [](std::string_view s, std::string_view p) noexcept {
+            return s.size() >= p.size() && s.substr(0, p.size()) == p;
+        };
+        auto endsWith = [](std::string_view s, std::string_view p) noexcept {
+            return s.size() >= p.size() && s.substr(s.size() - p.size()) == p;
+        };
+        if (startsWith(base, "moc_") || startsWith(base, "qrc_") || startsWith(base, "ui_")) {
+            return true;
+        }
+        if (endsWith(base, ".pb.cc") || endsWith(base, ".pb.h") || endsWith(base, ".grpc.pb.cc") ||
+            endsWith(base, ".grpc.pb.h") || endsWith(base, ".capnp.c++") || endsWith(base, ".capnp.h") ||
+            endsWith(base, "_generated.h") || endsWith(base, ".generated.h") || endsWith(base, ".generated.cpp")) {
+            return true;
+        }
+        return false;
+    }
+
     bool TraceqlConfig::isSymbolExcluded(std::string_view sym) const noexcept {
         if (sym.empty()) {
             return false;

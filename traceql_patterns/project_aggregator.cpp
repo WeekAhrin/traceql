@@ -38,8 +38,11 @@ namespace traceql {
         const bool found_perf = doc.contains("perf_findings") && doc["perf_findings"].is_array();
         const bool found_ir_findings = doc.contains("ir_findings") && doc["ir_findings"].is_array();
         const bool found_class_hierarchy = doc.contains("class_hierarchy") && doc["class_hierarchy"].is_array();
+        const bool found_ctors = doc.contains("global_ctors") && doc["global_ctors"].is_array();
+        const bool found_exported = doc.contains("exported_symbols") && doc["exported_symbols"].is_array();
+        const bool found_referenced = doc.contains("referenced_symbols") && doc["referenced_symbols"].is_array();
         if (!found_calls && !found_summaries && !found_structs && !found_funcs && !found_perf &&
-            !found_ir_findings && !found_class_hierarchy) {
+            !found_ir_findings && !found_class_hierarchy && !found_ctors && !found_exported && !found_referenced) {
             return false;
         }
 
@@ -141,7 +144,9 @@ namespace traceql {
         }
 
         for (auto &st : parsed_structs) {
-            const std::string key = st.name + '\x1f' + st.file + '\x1f' + std::to_string(st.line);
+            const std::string key = st.name + '\x1f' + st.file + '\x1f' + std::to_string(st.line) + '\x1f' +
+                                    std::to_string(st.size_bytes) + '\x1f' + std::to_string(st.align_bytes) + '\x1f' +
+                                    std::to_string(st.field_count);
             auto [it, inserted] = struct_layout_index_.emplace(key, struct_layouts_.size());
             if (inserted) {
                 struct_layouts_.push_back(std::move(st));
@@ -197,6 +202,49 @@ namespace traceql {
             }
         }
 
+        if (found_ctors) {
+            for (const auto &item : doc["global_ctors"]) {
+                if (!item.is_object()) {
+                    continue;
+                }
+                GlobalCtorRecord cr;
+                cr.tu = item.value("tu", std::string{});
+                cr.ctor = item.value("ctor", std::string{});
+                cr.priority = item.value("priority", 65535u);
+                cr.file = item.value("file", std::string{});
+                cr.line = item.value("line", 0u);
+                if (item.contains("defined_globals") && item["defined_globals"].is_array()) {
+                    for (const auto &g : item["defined_globals"]) {
+                        if (g.is_string()) {
+                            cr.defined_globals.push_back(g.get<std::string>());
+                        }
+                    }
+                }
+                if (item.contains("used_globals") && item["used_globals"].is_array()) {
+                    for (const auto &g : item["used_globals"]) {
+                        if (g.is_string()) {
+                            cr.used_globals.push_back(g.get<std::string>());
+                        }
+                    }
+                }
+                global_ctors_.push_back(std::move(cr));
+            }
+        }
+        if (found_exported) {
+            for (const auto &sym : doc["exported_symbols"]) {
+                if (sym.is_string()) {
+                    exported_symbols_.emplace(sym.get<std::string>(), uint8_t{1});
+                }
+            }
+        }
+        if (found_referenced) {
+            for (const auto &sym : doc["referenced_symbols"]) {
+                if (sym.is_string()) {
+                    referenced_symbols_.emplace(sym.get<std::string>(), uint8_t{1});
+                }
+            }
+        }
+
         ++loaded_tu_count_;
         return true;
     }
@@ -245,6 +293,9 @@ namespace traceql {
         class_hierarchy_.clear();
         class_hierarchy_index_.clear();
         base_classes_seen_.clear();
+        global_ctors_.clear();
+        exported_symbols_.clear();
+        referenced_symbols_.clear();
         loaded_tu_count_ = 0;
     }
 
@@ -488,6 +539,8 @@ namespace traceql {
                 all_perf_findings.push_back(std::move(pf));
             }
         }
+
+        appendCrossTuAuditFindings(all_perf_findings);
 
         return PerfAnalyzer::buildReport(project_name, loaded_tu_count_, records_.size(), struct_layouts_,
                                          function_metrics_, std::move(all_perf_findings), std::move(summaries));

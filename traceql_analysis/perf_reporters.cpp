@@ -5,9 +5,13 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
+#include <map>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -464,12 +468,23 @@ namespace traceql {
 
     size_t PerfAnalyzer::applyFixIts(const ProgramReport &report) {
         std::map<std::string, std::vector<FixItEdit>> edits_by_file;
+        std::set<std::string> seen_exact;
         for (const PerfFinding &pf : report.perf_findings) {
             for (const FixItEdit &fx : pf.fixits) {
                 if (fx.file.empty() || fx.line == 0 || fx.find_text.empty() || fx.find_text == fx.replace_text) {
                     continue;
                 }
-                edits_by_file[fx.file].push_back(fx);
+                std::error_code ec;
+                const std::filesystem::path canon = std::filesystem::weakly_canonical(fx.file, ec);
+                const std::string key_file = (!ec && !canon.empty()) ? canon.string() : fx.file;
+                const std::string exact_key =
+                    key_file + '\x1f' + std::to_string(fx.line) + '\x1f' + fx.find_text + '\x1f' + fx.replace_text;
+                if (!seen_exact.insert(exact_key).second) {
+                    continue;
+                }
+                FixItEdit normalized = fx;
+                normalized.file = key_file;
+                edits_by_file[key_file].push_back(std::move(normalized));
             }
         }
 
@@ -489,31 +504,54 @@ namespace traceql {
                 continue;
             }
 
-            std::sort(edits.begin(), edits.end(), [](const FixItEdit &a, const FixItEdit &b) {
-                return a.line < b.line;
-            });
-
-            std::unordered_map<size_t, bool> touched;
-            size_t file_edits = 0;
+            std::map<size_t, std::vector<const FixItEdit *>> by_line;
             for (const FixItEdit &fx : edits) {
-                if (fx.line == 0 || fx.line > lines.size()) {
-                    continue;
+                if (fx.line > 0 && fx.line <= lines.size()) {
+                    by_line[static_cast<size_t>(fx.line - 1)].push_back(&fx);
                 }
-                const size_t idx = static_cast<size_t>(fx.line - 1);
-                if (touched.contains(idx)) {
-                    continue;
-                }
+            }
+
+            size_t file_edits = 0;
+            for (const auto &[idx, line_edits] : by_line) {
                 std::string &orig = lines[idx];
-                if (!fx.replace_text.empty() && orig.find(fx.replace_text) != std::string::npos) {
+                struct PlannedSpan {
+                    size_t start;
+                    size_t end;
+                    const FixItEdit *fx;
+                };
+                std::vector<PlannedSpan> spans;
+                for (const FixItEdit *fx : line_edits) {
+                    if (!fx->replace_text.empty() && orig.find(fx->replace_text) != std::string::npos) {
+                        continue;
+                    }
+                    const size_t pos = orig.find(fx->find_text);
+                    if (pos == std::string::npos || orig.find(fx->find_text, pos + 1) != std::string::npos) {
+                        continue;
+                    }
+                    spans.push_back({pos, pos + fx->find_text.size(), fx});
+                }
+                if (spans.empty()) {
                     continue;
                 }
-                const size_t pos = orig.find(fx.find_text);
-                if (pos == std::string::npos || orig.find(fx.find_text, pos + 1) != std::string::npos) {
-                    continue;
+                std::sort(spans.begin(), spans.end(), [](const PlannedSpan &a, const PlannedSpan &b) {
+                    return a.start < b.start;
+                });
+
+                std::vector<PlannedSpan> accepted;
+                for (const PlannedSpan &sp : spans) {
+                    if (!accepted.empty() && sp.start < accepted.back().end) {
+                        std::cerr << "[traceql] fix: skipping conflicting edit in " << file_path << ":" << (idx + 1)
+                                  << " ('" << sp.fx->find_text << "' overlaps '" << accepted.back().fx->find_text
+                                  << "')\n";
+                        continue;
+                    }
+                    accepted.push_back(sp);
                 }
-                orig.replace(pos, fx.find_text.size(), fx.replace_text);
-                touched.emplace(idx, true);
-                ++file_edits;
+                // Apply right-to-left so earlier byte offsets remain valid.
+                for (auto it = accepted.rbegin(); it != accepted.rend(); ++it) {
+                    orig.replace(it->start, it->end - it->start, it->fx->replace_text);
+                    ++file_edits;
+                }
             }
             if (file_edits == 0) {
                 continue;

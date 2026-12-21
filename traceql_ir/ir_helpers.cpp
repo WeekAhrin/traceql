@@ -1,3 +1,4 @@
+#include "traceql_ir/ir_init_order.h"
 #include "traceql_ir/ir_internal.h"
 
 #include "llvm/ADT/APInt.h"
@@ -495,7 +496,7 @@ namespace traceql::ir_internal {
     bool writeIrTelemetryJson(const std::string &path, const CallPatternCollector &collector,
                               const std::vector<PerfFinding> &perf_findings,
                               const std::vector<FunctionPerfMetric> &function_metrics,
-                              size_t fail_build_count) {
+                              size_t fail_build_count, const CrossTuLinkFacts *link_facts) {
         nlohmann::json doc = nlohmann::json::parse(collector.toJson(), nullptr, false);
         if (doc.is_discarded() || !doc.is_object()) {
             return collector.writeJsonFile(path);
@@ -513,6 +514,9 @@ namespace traceql::ir_internal {
         }
         doc["function_metrics"] = std::move(metrics_arr);
         doc["fail_build_count"] = fail_build_count;
+        if (link_facts != nullptr) {
+            appendCrossTuLinkFactsJson(doc, *link_facts);
+        }
 
         std::ofstream out(path);
         if (!out.is_open()) {

@@ -131,10 +131,11 @@ namespace traceql::ir_internal {
     bool phiFeedsValue(const llvm::PHINode *Phi, const llvm::Value *V, int depth = 0);
     bool traceLoadedPointerIsDataUse(const llvm::LoadInst *PtrLoad, const llvm::Function &F,
                                      bool &recursive_walk);
+    struct CrossTuLinkFacts;
     bool writeIrTelemetryJson(const std::string &path, const CallPatternCollector &collector,
                               const std::vector<PerfFinding> &perf_findings,
                               const std::vector<FunctionPerfMetric> &function_metrics,
-                              size_t fail_build_count);
+                              size_t fail_build_count, const CrossTuLinkFacts *link_facts = nullptr);
     std::string demangleFunctionName(llvm::StringRef mangled);
     void populateDebugLocation(const llvm::Instruction &I, CallPatternRecord &rec);
 

@@ -1,5 +1,6 @@
 #include "test_helpers.h"
 #include "traceql_analysis/taint_tracker.h"
+#include "traceql_base/traceql_config.h"
 #include "traceql_patterns/project_aggregator.h"
 
 #include <filesystem>
@@ -415,6 +416,104 @@ namespace traceql::test {
         EXPECT_NE(dot.find("digraph TraceQL"), std::string::npos);
         EXPECT_NE(dot.find("label=\"tainted\""), std::string::npos);
         EXPECT_NE(dot.find("label=\"lock\""), std::string::npos);
+    }
+
+    TEST(CrossTuAuditTest, GeneratedPathDetection) {
+        EXPECT_TRUE(TraceqlConfig::isGeneratedPath("/proj/build/generated/foo.cpp", "/proj/build"));
+        EXPECT_TRUE(TraceqlConfig::isGeneratedPath("/proj/CMakeFiles/app.dir/test.cpp"));
+        EXPECT_TRUE(TraceqlConfig::isGeneratedPath("/proj/app_autogen/mocs_compilation.cpp"));
+        EXPECT_TRUE(TraceqlConfig::isGeneratedPath("/proj/src/moc_widget.cpp"));
+        EXPECT_TRUE(TraceqlConfig::isGeneratedPath("/proj/proto/msg.pb.cc"));
+        EXPECT_TRUE(TraceqlConfig::isGeneratedPath("/proj/proto/msg.grpc.pb.h"));
+        EXPECT_FALSE(TraceqlConfig::isGeneratedPath("/proj/src/engine.cpp", "/proj/build"));
+        EXPECT_FALSE(TraceqlConfig::isGeneratedPath("/proj/builder/engine.cpp", "/proj/build"));
+    }
+
+    TEST(CrossTuAuditTest, FixItDeduplicationAndConflictRejection) {
+        const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "traceql_fixit_dedup.h";
+        {
+            std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+            ofs << "int foo = 1; int bar = 2;\n";
+        }
+        const std::string alt_path = (tmp.parent_path() / "." / tmp.filename()).string();
+        ProgramReport report;
+        PerfFinding pf;
+        pf.fixits.push_back({tmp.string(), 1, "foo = 1", "foo = 10", "r1"});
+        pf.fixits.push_back({alt_path, 1, "foo = 1", "foo = 10", "r1"});
+        pf.fixits.push_back({tmp.string(), 1, "foo = 1", "foo = 99", "r2"}); // overlapping conflict
+        pf.fixits.push_back({tmp.string(), 1, "bar = 2", "bar = 20", "r3"}); // non-overlapping
+        report.perf_findings.push_back(std::move(pf));
+
+        const size_t applied = PerfAnalyzer::applyFixIts(report);
+        EXPECT_EQ(applied, 2u);
+
+        std::ifstream ifs(tmp);
+        std::string line;
+        std::getline(ifs, line);
+        EXPECT_EQ(line, "int foo = 10; int bar = 20;");
+        std::filesystem::remove(tmp);
+    }
+
+    TEST(CrossTuAuditTest, DetectsOdrStructLayoutMismatch) {
+        const char *tu1 = R"({
+          "struct_layouts": [
+            {"name": "SharedCfg", "size_bytes": 16, "align_bytes": 8, "padding_bytes": 0, "cache_lines": 1, "field_count": 2, "file": "cfg.h", "line": 4}
+          ]
+        })";
+        const char *tu2 = R"({
+          "struct_layouts": [
+            {"name": "SharedCfg", "size_bytes": 24, "align_bytes": 8, "padding_bytes": 4, "cache_lines": 1, "field_count": 3, "file": "cfg.h", "line": 4}
+          ]
+        })";
+        ProjectAggregator agg;
+        ASSERT_TRUE(agg.loadPatternJsonContent(tu1));
+        ASSERT_TRUE(agg.loadPatternJsonContent(tu2));
+        const ProgramReport report = agg.buildProgramReport("odr_test");
+        bool found = false;
+        for (const PerfFinding &pf : report.perf_findings) {
+            if (pf.rule_id == "odr/struct-layout-mismatch" && pf.function_or_type == "SharedCfg") {
+                found = true;
+            }
+        }
+        EXPECT_TRUE(found);
+    }
+
+    TEST(CrossTuAuditTest, DetectsSiofAndUnusedExportedSymbol) {
+        const char *tu1 = R"({
+          "global_ctors": [
+            {"tu": "a.cpp", "ctor": "_GLOBAL__sub_I_a", "priority": 65535, "file": "a.cpp", "line": 5, "defined_globals": ["g_a"], "used_globals": ["g_b"]}
+          ],
+          "exported_symbols": ["used_fn", "dead_fn"],
+          "referenced_symbols": ["helper_fn"]
+        })";
+        const char *tu2 = R"({
+          "global_ctors": [
+            {"tu": "b.cpp", "ctor": "_GLOBAL__sub_I_b", "priority": 65535, "file": "b.cpp", "line": 7, "defined_globals": ["g_b"], "used_globals": []}
+          ],
+          "exported_symbols": ["helper_fn"],
+          "referenced_symbols": ["used_fn"]
+        })";
+        ProjectAggregator agg;
+        ASSERT_TRUE(agg.loadPatternJsonContent(tu1));
+        ASSERT_TRUE(agg.loadPatternJsonContent(tu2));
+        const ProgramReport report = agg.buildProgramReport("siof_test");
+        bool found_siof = false;
+        bool found_dead = false;
+        bool false_dead_used = false;
+        for (const PerfFinding &pf : report.perf_findings) {
+            if (pf.rule_id == "linker/static-init-order-fiasco" && pf.function_or_type == "g_b") {
+                found_siof = true;
+            }
+            if (pf.rule_id == "cross-tu/unused-symbol" && pf.function_or_type == "dead_fn") {
+                found_dead = true;
+            }
+            if (pf.rule_id == "cross-tu/unused-symbol" && pf.function_or_type == "used_fn") {
+                false_dead_used = true;
+            }
+        }
+        EXPECT_TRUE(found_siof);
+        EXPECT_TRUE(found_dead);
+        EXPECT_FALSE(false_dead_used);
     }
 
 

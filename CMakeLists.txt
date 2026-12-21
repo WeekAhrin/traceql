@@ -303,6 +303,7 @@ target_link_libraries(TraceQLPatterns PUBLIC
 
 add_library(TraceQLAggregator STATIC
     traceql_patterns/project_aggregator.cpp
+    traceql_patterns/project_aggregator_audit.cpp
     traceql_patterns/project_aggregator_export.cpp
 )
 target_include_directories(TraceQLAggregator PUBLIC ${TRACEQL_INCLUDE_DIRS})
@@ -341,6 +342,7 @@ add_library(TraceQLIR SHARED
     traceql_interpose/ir_interpose_pass.cpp
     traceql_ir/ir_abi_rules.cpp
     traceql_ir/ir_annotations.cpp
+    traceql_ir/ir_init_order.cpp
     traceql_ir/ir_gpu_soc_rules.cpp
     traceql_ir/ir_helpers.cpp
     traceql_ir/ir_instrument.cpp

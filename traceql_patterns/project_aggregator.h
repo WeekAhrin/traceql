@@ -96,6 +96,17 @@ namespace traceql {
 
       private:
         [[nodiscard]] CallPatternCollector buildMergedCollectorImpl(const DatasetLoader *dataset) const;
+        void appendCrossTuAuditFindings(std::vector<PerfFinding> &out) const;
+
+        struct GlobalCtorRecord {
+            std::string tu;
+            std::string ctor;
+            uint32_t priority{65535};
+            std::string file;
+            uint32_t line{0};
+            std::vector<std::string> defined_globals;
+            std::vector<std::string> used_globals;
+        };
 
         std::vector<CallPatternRecord> records_;
         FunctionSummaryTable summary_table_;
@@ -117,6 +128,9 @@ namespace traceql {
         std::vector<ClassHierarchyRecord> class_hierarchy_;
         h2::FlatHashMap<std::string, size_t> class_hierarchy_index_;
         h2::FlatHashMap<std::string, uint8_t> base_classes_seen_;
+        std::vector<GlobalCtorRecord> global_ctors_;
+        h2::FlatHashMap<std::string, uint8_t> exported_symbols_;
+        h2::FlatHashMap<std::string, uint8_t> referenced_symbols_;
         size_t loaded_tu_count_{0};
     };
 

@@ -180,6 +180,8 @@ namespace traceql {
 
         /// @brief Returns true if `path` is a system header path or matches `exclude_paths`.
         [[nodiscard]] bool isPathExcluded(std::string_view path) const noexcept;
+        [[nodiscard]] static bool isGeneratedPath(std::string_view path,
+                                                  std::string_view project_build_dir = {}) noexcept;
 
         /// @brief Returns true if `sym` matches any pattern in `exclude_symbols`.
         [[nodiscard]] bool isSymbolExcluded(std::string_view sym) const noexcept;
