@@ -575,16 +575,14 @@ namespace traceql {
         }
         if (!opts.compact) {
             std::string term = PerfAnalyzer::toTerminalReport(report);
-            // Strip duplicate header & footer when rail_steps already printed `┌ traceql <name>`.
-            if (!rail_steps.empty()) {
-                const size_t nl = term.find('\n', 1);
-                if (nl != std::string::npos) {
-                    term.erase(0, nl + 1);
-                }
-                const size_t done_pos = term.rfind("\xe2\x94\x94\xe2\x94\x80 ");
-                if (done_pos != std::string::npos && (done_pos == 0 || term[done_pos - 1] == '\n')) {
-                    term.erase(done_pos);
-                }
+            // Always strip toTerminalReport's header & footer because cli_runner prints its own frame.
+            const size_t nl = term.find('\n', 1);
+            if (nl != std::string::npos) {
+                term.erase(0, nl + 1);
+            }
+            const size_t done_pos = term.rfind("\xe2\x94\x94\xe2\x94\x80 ");
+            if (done_pos != std::string::npos && (done_pos == 0 || term[done_pos - 1] == '\n')) {
+                term.erase(done_pos);
             }
             std::cout << term;
             if (!opts.compare_report_path.empty()) {
