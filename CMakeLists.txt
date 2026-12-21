@@ -55,7 +55,9 @@ set(TRACEQL_INCLUDE_DIRS
 add_library(TraceQLPlatform STATIC
     traceql_base/header_classifier.cpp
     traceql_base/rule_registry.cpp
+    traceql_base/rule_registry_matching.cpp
     traceql_base/traceql_config.cpp
+    traceql_base/traceql_config_targets.cpp
 )
 target_include_directories(TraceQLPlatform PUBLIC ${TRACEQL_INCLUDE_DIRS})
 target_compile_definitions(TraceQLPlatform PUBLIC
@@ -64,6 +66,7 @@ target_compile_definitions(TraceQLPlatform PUBLIC
 target_link_libraries(TraceQLPlatform PUBLIC nlohmann_json ${CMAKE_DL_LIBS})
 
 add_library(TraceQLSymbols STATIC
+    traceql_base/binary_format_parsers.cpp
     traceql_base/binary_symbol_parser.cpp
     traceql_base/remote_symbol_resolver.cpp
 )
@@ -72,10 +75,17 @@ target_include_directories(TraceQLSymbols PUBLIC ${TRACEQL_INCLUDE_DIRS})
 # 2. Analysis (Behavior, DatasetLoader, Entropy, Lock, Taint, PointsTo, PerfAnalyzer)
 set(TRACEQL_ANALYSIS_SOURCES
     traceql_analysis/behavior_classifier.cpp
+    traceql_analysis/behavior_classifier_helpers.cpp
+    traceql_analysis/behavior_classifier_patterns.cpp
+    traceql_analysis/dataset_eql_helpers.cpp
     traceql_analysis/dataset_loader.cpp
+    traceql_analysis/dataset_matching_helpers.cpp
+    traceql_analysis/dataset_parsers.cpp
     traceql_analysis/entropy_analyzer.cpp
     traceql_analysis/lock_analyzer.cpp
     traceql_analysis/perf_analyzer.cpp
+    traceql_analysis/perf_profiles.cpp
+    traceql_analysis/perf_reporters.cpp
     traceql_analysis/points_to.cpp
     traceql_analysis/taint_tracker.cpp
     traceql_base/aho_corasick.cpp
@@ -195,7 +205,11 @@ else()
 endif()
 
 if(TRACEQL_ENABLE_CODEGEN)
-    list(APPEND TRACEQL_ANALYSIS_SOURCES traceql_codegen/codegen_analyzer.cpp)
+    list(APPEND TRACEQL_ANALYSIS_SOURCES
+        traceql_codegen/codegen_analyzer.cpp
+        traceql_codegen/codegen_decoders.cpp
+        traceql_codegen/codegen_helpers.cpp
+    )
     set(TRACEQL_HAS_CODEGEN_ANALYZER_VAL 1)
     if(TRACEQL_FETCH_CODEGEN_DEPS)
         include(FetchContent)
@@ -270,8 +284,11 @@ target_link_libraries(TraceQLAnalysis PUBLIC
 
 # 3. Patterns & Cross-TU Aggregator
 add_library(TraceQLPatterns STATIC
-    traceql_patterns/call_pattern.cpp
+    traceql_patterns/behavior_rule_calls.cpp
     traceql_patterns/behavior_rule_emitter.cpp
+    traceql_patterns/behavior_rule_formats.cpp
+    traceql_patterns/behavior_rule_helpers.cpp
+    traceql_patterns/call_pattern.cpp
 )
 target_include_directories(TraceQLPatterns PUBLIC ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(TraceQLPatterns PUBLIC
@@ -283,6 +300,7 @@ target_link_libraries(TraceQLPatterns PUBLIC
 
 add_library(TraceQLAggregator STATIC
     traceql_patterns/project_aggregator.cpp
+    traceql_patterns/project_aggregator_export.cpp
 )
 target_include_directories(TraceQLAggregator PUBLIC ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(TraceQLAggregator PUBLIC
@@ -302,7 +320,14 @@ target_compile_definitions(TraceQLIRCore PUBLIC
 )
 
 add_library(TraceQLIR SHARED
+    traceql_ir/ir_abi_rules.cpp
+    traceql_ir/ir_gpu_soc_rules.cpp
+    traceql_ir/ir_helpers.cpp
+    traceql_ir/ir_instrument.cpp
+    traceql_ir/ir_microarch_rules.cpp
     traceql_ir/ir_pass.cpp
+    traceql_ir/ir_perf_cache_rules.cpp
+    traceql_ir/ir_security_rules.cpp
 )
 target_include_directories(TraceQLIR PUBLIC ${TRACEQL_INCLUDE_DIRS} ${TRACEQL_LLVM_INCLUDE_DIRS})
 target_link_libraries(TraceQLIR PRIVATE
@@ -315,6 +340,14 @@ set_target_properties(TraceQLIR PROPERTIES PREFIX "")
 
 # 5. Clang Plugin
 add_library(TraceQL SHARED
+    traceql_plugin/ast_expr_visitor.cpp
+    traceql_plugin/ast_helpers.cpp
+    traceql_plugin/ast_obfuscation_helpers.cpp
+    traceql_plugin/ast_perf_rules.cpp
+    traceql_plugin/ast_security_helpers.cpp
+    traceql_plugin/ast_shader_rules.cpp
+    traceql_plugin/ast_stmt_visitor.cpp
+    traceql_plugin/ast_taint_locks.cpp
     traceql_plugin/ast_visitor.cpp
     traceql_plugin/clang_plugin.cpp
 )
@@ -330,6 +363,7 @@ set_target_properties(TraceQL PROPERTIES PREFIX "")
 # 6. Auto-Trace Zero-Alloc Runtime Bridge
 add_library(TraceQLRuntime STATIC
     traceql_runtime/traceql_runtime.cpp
+    traceql_runtime/traceql_runtime_dump.cpp
 )
 target_include_directories(TraceQLRuntime PUBLIC ${TRACEQL_INCLUDE_DIRS})
 
@@ -345,6 +379,9 @@ endif()
 # 7. Native C++20 CLI (replaces Python ./traceql & traceql_merge)
 add_executable(traceql
     traceql_cli/main.cpp
+    traceql_cli/cli_args.cpp
+    traceql_cli/cli_baseline.cpp
+    traceql_cli/cli_batch_runner.cpp
     traceql_cli/cli_runner.cpp
     traceql_cli/cli_rail.cpp
     traceql_cli/cli_init.cpp
@@ -371,7 +408,13 @@ else()
 endif()
 
 add_executable(test_traceql
-    traceql_tests/test_traceql.cpp
+    traceql_tests/test_aggregator_and_taint.cpp
+    traceql_tests/test_behavior_classifier.cpp
+    traceql_tests/test_binary_and_entropy.cpp
+    traceql_tests/test_config_and_registry.cpp
+    traceql_tests/test_datasets_and_rules.cpp
+    traceql_tests/test_ir_and_core.cpp
+    traceql_tests/test_shader_codegen_profile.cpp
 )
 target_include_directories(test_traceql PRIVATE ${TRACEQL_INCLUDE_DIRS})
 target_link_libraries(test_traceql PRIVATE
