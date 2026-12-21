@@ -310,6 +310,77 @@ namespace traceql {
             return res;
         }
 
+        BuiltinPassResult runAlignmentPass(const ArtifactContext &ctx, const nlohmann::json &options) {
+            BuiltinPassResult res;
+            uint64_t required_align = options.value("minAlign", uint64_t{0});
+            const std::string profile = options.value("profile", std::string{});
+            if (required_align == 0) {
+                if (profile == "android-16k" || profile == "ios-16k" || profile == "apple-silicon-16k") {
+                    required_align = 16384u;
+                } else if (profile == "arm64-64k" || profile == "page-64k") {
+                    required_align = 65536u;
+                } else {
+                    required_align = 4096u;
+                }
+            }
+
+            if (ctx.alignment.probed) {
+                if (ctx.alignment.min_load_align < required_align) {
+                    res.ok = false;
+                    res.findings.push_back(makeArtifactFinding(
+                        PerfSeverity::High, "artifact/load-align-too-small",
+                        "Binary segment alignment is below required page size", ctx.artifact_path,
+                        ctx.alignment.source + " alignment " + std::to_string(ctx.alignment.min_load_align) +
+                            "B < required " + std::to_string(required_align) + "B.",
+                        ctx.format == "elf"
+                            ? "Link with -Wl,-z,max-page-size=" + std::to_string(required_align) +
+                                  " (Android 15+ requires 16384)."
+                            : (ctx.format == "pe"
+                                   ? "Adjust PE /ALIGN linker flag to match required SectionAlignment."
+                                   : "Adjust segment alignment linker flags for target page size."),
+                        80u));
+                }
+                if (ctx.format == "pe" && ctx.alignment.file_align > 0 &&
+                    (ctx.alignment.file_align & (ctx.alignment.file_align - 1)) != 0) {
+                    res.ok = false;
+                    res.findings.push_back(makeArtifactFinding(
+                        PerfSeverity::High, "artifact/pe-invalid-file-align",
+                        "PE FileAlignment is not a power of two", ctx.artifact_path,
+                        "FileAlignment=" + std::to_string(ctx.alignment.file_align) + "B.",
+                        "Use a power-of-two FileAlignment (typically 512 or 4096).", 75u));
+                }
+            }
+
+            const bool check_stl = options.value("checkMixedStl", true);
+            if (check_stl) {
+                bool has_libcxx = false;
+                bool has_libstdcxx = false;
+                for (const std::string &lib : ctx.deps.needed_libs) {
+                    if (lib.find("libc++_shared") != std::string::npos || lib.find("libc++.so") != std::string::npos) {
+                        has_libcxx = true;
+                    }
+                    if (lib.find("libstdc++") != std::string::npos) {
+                        has_libstdcxx = true;
+                    }
+                }
+                if (has_libcxx && has_libstdcxx) {
+                    res.ok = false;
+                    res.findings.push_back(makeArtifactFinding(
+                        PerfSeverity::Critical, "artifact/mixed-stl",
+                        "Mixed C++ standard libraries in DT_NEEDED", ctx.artifact_path,
+                        "Artifact links both libc++ and libstdc++, risking ODR/ABI crashes and bloat.",
+                        "Standardize on a single STL across all targets and dependencies (e.g. ANDROID_STL=c++_shared).",
+                        95u));
+                }
+            }
+
+            res.summary = ctx.alignment.probed
+                              ? ("align=" + std::to_string(ctx.alignment.min_load_align) + "B (req " +
+                                 std::to_string(required_align) + "B)")
+                              : "alignment probe unavailable";
+            return res;
+        }
+
     } // namespace
 
     BuiltinPassResult runBuiltinArtifactPass(const std::string &use_name, const ArtifactContext &ctx,
@@ -328,6 +399,9 @@ namespace traceql {
         }
         if (use_name == "size-diff") {
             return runSizeDiffPass(ctx, options);
+        }
+        if (use_name == "alignment") {
+            return runAlignmentPass(ctx, options);
         }
         BuiltinPassResult res;
         res.ok = false;

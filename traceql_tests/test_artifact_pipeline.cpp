@@ -102,4 +102,38 @@ namespace traceql::test {
         std::filesystem::remove_all(dir);
     }
 
+    TEST(ArtifactPipelineTest, ChecksCrossPlatformAlignmentAndMixedStl) {
+        ArtifactContext ctx;
+        ctx.artifact_path = "libapp.so";
+        ctx.format = "elf";
+        ctx.alignment.probed = true;
+        ctx.alignment.min_load_align = 4096;
+        ctx.alignment.source = "elf-pt-load";
+        ctx.deps.needed_libs = {"libc++_shared.so", "libstdc++.so.6"};
+
+        const BuiltinPassResult fail_res =
+            runBuiltinArtifactPass("alignment", ctx, nlohmann::json{{"profile", "android-16k"}});
+        EXPECT_FALSE(fail_res.ok);
+        ASSERT_EQ(fail_res.findings.size(), 2u);
+        EXPECT_EQ(fail_res.findings[0].rule_id, "artifact/load-align-too-small");
+        EXPECT_EQ(fail_res.findings[1].rule_id, "artifact/mixed-stl");
+
+        ctx.alignment.min_load_align = 16384;
+        ctx.deps.needed_libs = {"libc++_shared.so"};
+        const BuiltinPassResult ok_res =
+            runBuiltinArtifactPass("alignment", ctx, nlohmann::json{{"profile", "android-16k"}});
+        EXPECT_TRUE(ok_res.ok);
+        EXPECT_TRUE(ok_res.findings.empty());
+
+        ctx.format = "pe";
+        ctx.alignment.source = "pe-section";
+        ctx.alignment.min_load_align = 4096;
+        ctx.alignment.file_align = 300; // not power of two
+        const BuiltinPassResult pe_res =
+            runBuiltinArtifactPass("alignment", ctx, nlohmann::json{{"minAlign", 4096}});
+        EXPECT_FALSE(pe_res.ok);
+        ASSERT_EQ(pe_res.findings.size(), 1u);
+        EXPECT_EQ(pe_res.findings[0].rule_id, "artifact/pe-invalid-file-align");
+    }
+
 } // namespace traceql::test

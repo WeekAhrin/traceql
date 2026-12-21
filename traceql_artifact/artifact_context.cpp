@@ -116,6 +116,27 @@ namespace traceql {
                             }
                         }
                     }
+                } else if (line.find("LOAD ") != std::string::npos) {
+                    // llvm-readelf -l --wide: LOAD Offset VirtAddr PhysAddr FileSiz MemSiz Flg Align
+                    std::istringstream lss(line);
+                    std::string tok;
+                    std::string last_tok;
+                    while (lss >> tok) {
+                        last_tok = tok;
+                    }
+                    if (!last_tok.empty() && last_tok.rfind("0x", 0) == 0) {
+                        try {
+                            const uint64_t al = std::stoull(last_tok, nullptr, 16);
+                            if (al > 0) {
+                                ctx.alignment.probed = true;
+                                ctx.alignment.source = "elf-pt-load";
+                                if (ctx.alignment.min_load_align == 0 || al < ctx.alignment.min_load_align) {
+                                    ctx.alignment.min_load_align = al;
+                                }
+                            }
+                        } catch (...) {
+                        }
+                    }
                 } else if (line.find("GNU_STACK") != std::string::npos) {
                     if (line.find("RWE") == std::string::npos && line.find("RW ") != std::string::npos) {
                         ctx.security.nx = true;
@@ -218,6 +239,30 @@ namespace traceql {
                 if (line.find("NX_COMPAT") != std::string::npos) {
                     ctx.security.nx = true;
                 }
+                if (line.find("SectionAlignment") != std::string::npos) {
+                    std::istringstream lss(line);
+                    std::string key, val;
+                    if (lss >> key >> val) {
+                        try {
+                            const uint64_t al = std::stoull(val, nullptr, 16);
+                            if (al > 0) {
+                                ctx.alignment.probed = true;
+                                ctx.alignment.source = "pe-section";
+                                ctx.alignment.min_load_align = al;
+                            }
+                        } catch (...) {
+                        }
+                    }
+                } else if (line.find("FileAlignment") != std::string::npos) {
+                    std::istringstream lss(line);
+                    std::string key, val;
+                    if (lss >> key >> val) {
+                        try {
+                            ctx.alignment.file_align = std::stoull(val, nullptr, 16);
+                        } catch (...) {
+                        }
+                    }
+                }
                 std::istringstream lss(line);
                 std::string idx, sname, size_hex;
                 if (lss >> idx >> sname >> size_hex) {
@@ -275,6 +320,13 @@ namespace traceql {
                  {"stripped", security.stripped},
                  {"has_rpath", security.has_rpath},
                  {"rpath_value", security.rpath_value},
+             }},
+            {"alignment",
+             {
+                 {"probed", alignment.probed},
+                 {"min_load_align", alignment.min_load_align},
+                 {"file_align", alignment.file_align},
+                 {"source", alignment.source},
              }},
         };
     }

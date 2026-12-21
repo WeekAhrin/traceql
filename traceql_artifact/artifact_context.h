@@ -26,6 +26,13 @@ namespace traceql {
         std::string rpath_value;
     };
 
+    struct ArtifactAlignmentInfo {
+        bool probed{false};
+        uint64_t min_load_align{0}; ///< ELF PT_LOAD Align / Mach-O segment align / PE SectionAlignment
+        uint64_t file_align{0};     ///< PE FileAlignment (0 when not applicable)
+        std::string source;         ///< e.g. "elf-pt-load", "pe-section", "macho-segment"
+    };
+
     struct ArtifactContext {
         std::string artifact_path;
         std::string format{"unknown"};
@@ -35,6 +42,7 @@ namespace traceql {
         std::vector<ArtifactSectionInfo> sections;
         BinaryDependencyInfo deps;
         ArtifactSecurityInfo security;
+        ArtifactAlignmentInfo alignment;
 
         [[nodiscard]] uint64_t sectionSize(std::string_view name) const noexcept;
         [[nodiscard]] nlohmann::json toJson() const;
