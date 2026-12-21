@@ -127,6 +127,10 @@ namespace traceql {
         std::string fail_on{"error"};
         std::vector<std::string> error_rules;
         std::unordered_map<std::string, ProfileOverride> profiles;
+        static constexpr int kMaxSupportedConfigVersion = 1;
+
+        int config_version{1};
+        std::vector<std::string> config_warnings;
         uint32_t risk_threshold{40};
         double entropy_threshold{6.8};
         uint32_t min_score{0};

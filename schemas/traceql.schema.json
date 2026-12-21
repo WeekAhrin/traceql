@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/WeekAhrin/traceql/schemas/traceql.schema.json",
+  "title": "TraceQL Configuration",
+  "description": "Configuration schema v1 for .traceql.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "$comment": { "type": "string" },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Configuration schema version (independent from TraceQL engine version)."
+    },
+    "ignore": {
+      "type": "object",
+      "properties": {
+        "paths": { "type": "array", "items": { "type": "string" } },
+        "symbols": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "targets": {
+      "type": "object",
+      "properties": {
+        "cpu": { "type": "array", "items": { "type": "string" } },
+        "gpu": { "type": "array", "items": { "type": "string" } },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "cpu", "gpu"],
+            "properties": {
+              "name": { "type": "string" },
+              "cpu": { "type": "string" },
+              "gpu": { "type": "string" },
+              "memory": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "autoTrace": { "type": "boolean" },
+          "autoGpu": { "type": "boolean" },
+          "warningsAsErrors": { "type": "boolean" },
+          "failOn": { "type": "string", "enum": ["off", "info", "warn", "error"] },
+          "minScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "domains": { "type": "array", "items": { "type": "string" } },
+          "rules": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "thresholds": { "type": "object" },
+    "scoring": { "type": "object" },
+    "customRules": { "type": "array", "items": { "type": "object" } },
+    "analysis": { "type": "object" },
+    "gpu": { "type": "object" },
+    "instrumentation": { "type": "object" },
+    "shader": { "type": "object" },
+    "rulesDir": { "type": "string" },
+    "hotFunctions": { "type": "array", "items": { "type": "string" } },
+    "traceZoneMarkers": { "type": "array", "items": { "type": "string" } },
+    "framePresentApis": { "type": "array", "items": { "type": "string" } },
+    "gpuBackends": { "type": "array", "items": { "type": "string" } },
+    "gpuStateChurnApis": { "type": "array", "items": { "type": "string" } },
+    "gpuSyncStallApis": { "type": "array", "items": { "type": "string" } },
+    "gpuShaderSubmitApis": { "type": "array", "items": { "type": "string" } },
+    "hotAllocApis": { "type": "array", "items": { "type": "string" } },
+    "autoTrace": { "type": "boolean" },
+    "autoGpu": { "type": "boolean" },
+    "warningsAsErrors": { "type": "boolean" },
+    "failOn": { "type": "string", "enum": ["off", "info", "warn", "error"] },
+    "errorRules": { "type": "array", "items": { "type": "string" } },
+    "riskThreshold": { "type": "integer", "minimum": 0 },
+    "entropyThreshold": { "type": "number", "minimum": 0 },
+    "minScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "targetAbis": { "type": "array", "items": { "type": "string" } },
+    "enabledDomains": { "type": "array", "items": { "type": "string" } }
+  }
+}

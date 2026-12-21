@@ -95,6 +95,7 @@ cmake -S . -B build-full -G Ninja -DCMAKE_BUILD_TYPE=Release \
 ## Documentation
 
 - [Architecture & Module Layout](traceql_docs/architecture.md)
+- [Config Versioning & Migration](traceql_docs/config-migration.md)
 - [Usage, CMake/GTest & CLI Reference](traceql_docs/usage.md)
 - [Analysis Stages & Output Formats](traceql_docs/analysis-and-formats.md)
 - [CI Workflow Template](traceql_docs/ci/traceql-template.yml)

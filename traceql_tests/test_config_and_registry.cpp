@@ -431,3 +431,28 @@ TEST(TraceqlConfigTest, CustomRuleDomainAndTargetParsing) {
     EXPECT_TRUE(saw_adreno);
     EXPECT_TRUE(saw_uma);
 }
+
+TEST(TraceqlConfigTest, ValidatesSchemaVersionAndUnknownKeys) {
+    using namespace traceql;
+
+    const std::filesystem::path cfg_path =
+        std::filesystem::temp_directory_path() / "traceql_schema_warn_test.json";
+    {
+        std::ofstream out(cfg_path);
+        out << R"({
+            "$schema": "./schemas/traceql.schema.json",
+            "version": 99,
+            "warrningsAsErrors": true
+        })";
+    }
+
+    TraceqlConfig cfg;
+    EXPECT_TRUE(cfg.loadFromFile(cfg_path));
+    std::error_code ec;
+    std::filesystem::remove(cfg_path, ec);
+
+    EXPECT_EQ(cfg.config_version, 99);
+    ASSERT_EQ(cfg.config_warnings.size(), 2u);
+    EXPECT_NE(cfg.config_warnings[0].find("newer than supported"), std::string::npos);
+    EXPECT_NE(cfg.config_warnings[1].find("warrningsAsErrors"), std::string::npos);
+}

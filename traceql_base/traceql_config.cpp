@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iostream>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <unordered_set>
 
 namespace traceql {
 
@@ -391,6 +393,39 @@ namespace traceql {
         const nlohmann::json doc = nlohmann::json::parse(ss.str(), nullptr, false);
         if (doc.is_discarded() || !doc.is_object()) {
             return false;
+        }
+
+        // Schema version & unknown top-level key validation (keeps upgrades safe & catches typos).
+        config_warnings.clear();
+        if (doc.contains("version") && doc["version"].is_number_integer()) {
+            config_version = doc["version"].get<int>();
+            if (config_version > kMaxSupportedConfigVersion) {
+                config_warnings.push_back("config schema version " + std::to_string(config_version) +
+                                          " is newer than supported version " +
+                                          std::to_string(kMaxSupportedConfigVersion) +
+                                          " — upgrade TraceQL to use all keys.");
+            }
+        }
+        static const std::unordered_set<std::string> kKnownTopLevelKeys = {
+            "$schema", "$comment", "version", "ignore", "targets", "profiles", "rules", "thresholds",
+            "scoring", "customRules", "custom_rules", "rulesDir", "rules_dir", "exclude_paths",
+            "exclude_symbols", "hot_functions", "hotFunctions", "trace_zone_markers", "traceZoneMarkers",
+            "frame_present_apis", "framePresentApis", "gpu_backends", "gpuBackends",
+            "gpu_state_churn_apis", "gpuStateChurnApis", "gpu_sync_stall_apis", "gpuSyncStallApis",
+            "gpu_shader_submit_apis", "gpuShaderSubmitApis", "hot_alloc_apis", "hotAllocApis",
+            "analysis", "gpu", "instrumentation", "shader", "auto_trace", "autoTrace", "auto_gpu", "autoGpu",
+            "warnings_as_errors", "warningsAsErrors", "fail_on", "failOn",
+            "error_rules", "errorRules", "risk_threshold", "riskThreshold",
+            "entropy_threshold", "entropyThreshold", "min_score", "minScore",
+            "target_abis", "targetAbis", "domains", "enabledDomains", "enabled_domains",
+        };
+        for (auto it = doc.begin(); it != doc.end(); ++it) {
+            if (!kKnownTopLevelKeys.contains(it.key())) {
+                config_warnings.push_back("unknown config key '" + it.key() + "' in " + path.string());
+            }
+        }
+        for (const std::string &w : config_warnings) {
+            std::cerr << "[traceql] warning: " << w << "\n";
         }
 
         // Legacy flat keys (backward-compatible fallback).
