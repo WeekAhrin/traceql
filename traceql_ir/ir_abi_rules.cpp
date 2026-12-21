@@ -263,7 +263,9 @@ namespace traceql::ir_internal {
         if (!spill_details.empty() && !emitted_specific_abi_spill) {
             PerfFinding pf;
             pf.category = PerfCategory::L1L3Locality;
-            pf.severity = (max_overflow >= 3) ? PerfSeverity::High : PerfSeverity::Medium;
+            pf.severity = (max_overflow >= ctx.thresholds.abi_overflow_high_args)
+                              ? PerfSeverity::High
+                              : PerfSeverity::Medium;
             pf.rule_id = "abi/arg-register-spill";
             pf.title = "Function arguments spill to stack registers";
             pf.function_or_type = caller_name;

@@ -111,7 +111,7 @@ namespace traceql::ir_internal {
     }();
 
     if (ctx.auto_trace && can_auto_trace && !fn_metric.has_trace_zone &&
-        (fn_metric.loop_depth > 0 || F.size() >= 3) &&
+        (fn_metric.loop_depth > 0 || F.size() >= ctx.thresholds.auto_trace_min_blocks) &&
         caller_name.find("__traceql_") == std::string::npos &&
         F.getName().find("__traceql_") == llvm::StringRef::npos && !F.getEntryBlock().empty()) {
         llvm::LLVMContext &Ctx = ctx.M.getContext();

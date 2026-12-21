@@ -203,6 +203,14 @@ namespace traceql {
             readUint32(doc, "maxMemcpyInLoopBytes", out.max_memcpy_in_loop_bytes);
             readUint32(doc, "cache_line_bytes", out.cache_line_bytes);
             readUint32(doc, "cacheLineBytes", out.cache_line_bytes);
+            readUint32(doc, "autoTraceMinBlocks", out.auto_trace_min_blocks);
+            readUint32(doc, "pointerChasingHighLoads", out.pointer_chasing_high_loads);
+            readUint32(doc, "unhintedLoopBranchesWarn", out.unhinted_loop_branches_warn);
+            readUint32(doc, "unhintedLoopBranchesHigh", out.unhinted_loop_branches_high);
+            readUint32(doc, "abiOverflowHighArgs", out.abi_overflow_high_args);
+            readUint32(doc, "structPaddingWarnBytes", out.struct_padding_warn_bytes);
+            readUint32(doc, "structPaddingHighBytes", out.struct_padding_high_bytes);
+            readUint32(doc, "securityWarnRiskScore", out.security_warn_risk_score);
             readBool(doc, "check_cold_abi", out.check_cold_abi);
             readBool(doc, "checkColdAbi", out.check_cold_abi);
         }

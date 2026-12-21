@@ -311,10 +311,12 @@ namespace traceql {
             class_hierarchy_.push_back(std::move(chi));
         }
 
-        if (padding_bytes >= 16 && padding_bytes * 4 > size_bytes) {
+        const uint64_t pad_warn = config_.thresholds.struct_padding_warn_bytes;
+        const uint64_t pad_high = config_.thresholds.struct_padding_high_bytes;
+        if (padding_bytes >= pad_warn && padding_bytes * 4 > size_bytes) {
             PerfFinding pf;
             pf.category = PerfCategory::CacheLineSplit;
-            pf.severity = (padding_bytes >= 32) ? PerfSeverity::High : PerfSeverity::Medium;
+            pf.severity = (padding_bytes >= pad_high) ? PerfSeverity::High : PerfSeverity::Medium;
             pf.rule_id = "cache/struct-padding";
             pf.title = "Excessive struct padding";
             pf.function_or_type = slm.name;

@@ -547,20 +547,24 @@ namespace traceql {
                     emitSinglePerfFinding(
                         perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "*",
                         PerfCategory::L1L3Locality,
-                        (fn_metric.pointer_chasing_loads >= 3) ? PerfSeverity::High : PerfSeverity::Medium,
+                        (fn_metric.pointer_chasing_loads >= thresholds.pointer_chasing_high_loads)
+                            ? PerfSeverity::High
+                            : PerfSeverity::Medium,
                         "cache/pointer-chasing", "Pointer chasing in loop", caller_name, p_file, p_line, p_col,
                         std::min<uint32_t>(85u, 45u + fn_metric.pointer_chasing_loads * 10u),
                         std::to_string(fn_metric.pointer_chasing_loads) +
                             " dependent pointer-chasing load(s) inside loop(s)",
                         "Flatten indirection into contiguous arrays/SoA or prefetch ahead of dependent loads.");
                 }
-                if (fn_metric.unhinted_loop_branches >= 4) {
+                if (fn_metric.unhinted_loop_branches >= thresholds.unhinted_loop_branches_warn) {
+                    const bool is_high_br =
+                        (fn_metric.unhinted_loop_branches >= thresholds.unhinted_loop_branches_high);
                     emitSinglePerfFinding(
                         perf_findings, rules, &fail_build_count, TargetDomain::Cpu, "*",
                         PerfCategory::BranchMispredict,
-                        (fn_metric.unhinted_loop_branches >= 6) ? PerfSeverity::High : PerfSeverity::Medium,
+                        is_high_br ? PerfSeverity::High : PerfSeverity::Medium,
                         "branch/unpredictable-hot", "Unhinted data-dependent branches in loop", caller_name,
-                        fn_metric.file, fn_metric.line, 0, (fn_metric.unhinted_loop_branches >= 6) ? 70u : 45u,
+                        fn_metric.file, fn_metric.line, 0, is_high_br ? 70u : 45u,
                         std::to_string(fn_metric.unhinted_loop_branches) +
                             " unhinted data-dependent conditional branches inside loop(s)",
                         "Add [[likely]]/[[unlikely]] hints, branchless select, or sort/partition data by predicate.");
@@ -576,7 +580,7 @@ namespace traceql {
                     }
                 }
                 applyFunctionInstrumentation(ctx, F, caller_name, fn_metric, st);
-                if (!fn_metric.has_trace_zone &&
+                if (!ctx.auto_trace && !fn_metric.has_trace_zone &&
                     (fn_metric.loop_depth > 0 || fn_metric.is_hot_named || fn_metric.hot_alloc_sites > 0)) {
                     emitSinglePerfFinding(
                         perf_findings, rules, &fail_build_count, TargetDomain::Any, "*",
@@ -599,7 +603,7 @@ namespace traceql {
         }
         if (resolveWarnEnabled()) {
             for (const CallPatternRecord &rec : collector.records()) {
-                if (rec.risk_score >= 60) {
+                if (rec.risk_score >= thresholds.security_warn_risk_score) {
                     llvm::errs() << "[traceql-ir] risk=" << rec.risk_score << " category=" << rec.behavior_category
                                  << " kind=" << rec.kind << " symbol=" << rec.symbol
                                  << " caller=" << rec.caller_function;

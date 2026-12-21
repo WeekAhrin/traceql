@@ -75,6 +75,14 @@ namespace traceql {
         uint32_t max_switch_cases{32};
         uint32_t max_memcpy_in_loop_bytes{64};
         uint32_t cache_line_bytes{64};
+        uint32_t auto_trace_min_blocks{3};
+        uint32_t pointer_chasing_high_loads{3};
+        uint32_t unhinted_loop_branches_warn{4};
+        uint32_t unhinted_loop_branches_high{6};
+        uint32_t abi_overflow_high_args{3};
+        uint32_t struct_padding_warn_bytes{16};
+        uint32_t struct_padding_high_bytes{32};
+        uint32_t security_warn_risk_score{60};
         bool check_cold_abi{false};
     };
 
