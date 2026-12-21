@@ -1,5 +1,7 @@
 #pragma once
 
+#include "traceql_base/traceql_annotations.h"
+
 /// @file provider_kit.h
 /// @brief Lightweight markers and helpers for user-supplied TraceQL interposition providers.
 ///        Place provider source files in a dedicated `traceql_providers/` directory and
@@ -20,6 +22,7 @@
 /// @brief Declares/defines a TraceQL interposition provider function with C linkage
 ///        (keeps symbols cleanly separated from ordinary project code).
 #define TRACEQL_PROVIDER_FN(ret_type, name, ...) \
+    [[clang::annotate("traceql::provider"), clang::annotate("traceql::no_interpose")]] \
     TRACEQL_PROVIDER_EXTERN_C TRACEQL_PROVIDER_EXPORT ret_type name(__VA_ARGS__)
 
 /// @brief Defines a global function-pointer dispatch slot for `mode: "table"` rewrites

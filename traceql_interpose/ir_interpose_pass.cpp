@@ -15,6 +15,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace traceql {
@@ -64,17 +65,84 @@ namespace traceql {
             return llvm::demangle(raw);
         }
 
+        // Collects functions tagged with `[[clang::annotate("traceql::no_interpose")]]` or `traceql::provider`.
+        std::unordered_set<const llvm::Function *> collectAnnotatedSkipFunctions(const llvm::Module &M) {
+            std::unordered_set<const llvm::Function *> skipped;
+            const llvm::GlobalVariable *ann = M.getNamedGlobal("llvm.global.annotations");
+            if (ann == nullptr || !ann->hasInitializer()) {
+                return skipped;
+            }
+            const auto *arr = llvm::dyn_cast<llvm::ConstantArray>(ann->getInitializer());
+            if (arr == nullptr) {
+                return skipped;
+            }
+            for (const llvm::Use &op : arr->operands()) {
+                const auto *cs = llvm::dyn_cast<llvm::ConstantStruct>(op.get());
+                if (cs == nullptr || cs->getNumOperands() < 2) {
+                    continue;
+                }
+                const auto *fn = llvm::dyn_cast<llvm::Function>(cs->getOperand(0)->stripPointerCasts());
+                const auto *str_gv =
+                    llvm::dyn_cast<llvm::GlobalVariable>(cs->getOperand(1)->stripPointerCasts());
+                if (fn == nullptr || str_gv == nullptr || !str_gv->hasInitializer()) {
+                    continue;
+                }
+                const auto *str_data = llvm::dyn_cast<llvm::ConstantDataArray>(str_gv->getInitializer());
+                if (str_data == nullptr || !str_data->isCString()) {
+                    continue;
+                }
+                const llvm::StringRef tag = str_data->getAsCString();
+                if (tag == "traceql::no_interpose" || tag == "traceql::provider") {
+                    skipped.insert(fn);
+                }
+            }
+            return skipped;
+        }
+
+        // Builds a remapped AttributeList preserving ABI attributes (`sret`, `byval`, `inreg`,
+        // `zeroext`, `signext`, `nonnull`, `noalias`, `align`, etc.) for Proxy and Table calls.
+        llvm::AttributeList buildRemappedAttrs(llvm::LLVMContext &Ctx, const llvm::CallBase *CB,
+                                               llvm::ArrayRef<int> new_to_old_arg) {
+            const llvm::AttributeList orig = CB->getAttributes();
+            llvm::AttrBuilder ret_attrs(Ctx, orig.getRetAttrs());
+            llvm::AttrBuilder fn_attrs(Ctx, orig.getFnAttrs());
+            llvm::SmallVector<std::pair<unsigned, llvm::AttributeSet>, 8> param_pairs;
+            for (size_t new_i = 0; new_i < new_to_old_arg.size(); ++new_i) {
+                const int old_i = new_to_old_arg[new_i];
+                if (old_i >= 0 && static_cast<unsigned>(old_i) < CB->arg_size()) {
+                    const llvm::AttributeSet pa = orig.getParamAttrs(static_cast<unsigned>(old_i));
+                    if (pa.hasAttributes()) {
+                        param_pairs.emplace_back(static_cast<unsigned>(new_i), pa);
+                    }
+                }
+            }
+            llvm::AttributeList result;
+            if (orig.getFnAttrs().hasAttributes()) {
+                result = result.addFnAttributes(Ctx, fn_attrs);
+            }
+            if (orig.getRetAttrs().hasAttributes()) {
+                result = result.addRetAttributes(Ctx, ret_attrs);
+            }
+            for (const auto &[idx, pa] : param_pairs) {
+                result = result.addParamAttributes(Ctx, idx, llvm::AttrBuilder(Ctx, pa));
+            }
+            return result;
+        }
+
         llvm::CallBase *emitReplacementCall(llvm::CallBase *CB, llvm::FunctionCallee callee,
-                                            llvm::ArrayRef<llvm::Value *> args) {
+                                            llvm::ArrayRef<llvm::Value *> args,
+                                            const llvm::AttributeList &attrs) {
             llvm::IRBuilder<> Builder(CB);
             llvm::CallBase *NewCB = nullptr;
             if (auto *II = llvm::dyn_cast<llvm::InvokeInst>(CB)) {
                 auto *NewII = Builder.CreateInvoke(callee, II->getNormalDest(), II->getUnwindDest(), args);
                 NewII->setCallingConv(II->getCallingConv());
+                NewII->setAttributes(attrs);
                 NewCB = NewII;
             } else {
                 auto *NewCI = Builder.CreateCall(callee, args);
                 NewCI->setCallingConv(CB->getCallingConv());
+                NewCI->setAttributes(attrs);
                 NewCB = NewCI;
             }
             NewCB->setDebugLoc(CB->getDebugLoc());
@@ -100,8 +168,9 @@ namespace traceql {
         };
         std::vector<PendingRewrite> worklist;
 
+        const auto skipped_fns = collectAnnotatedSkipFunctions(M);
         for (llvm::Function &F : M) {
-            if (F.isDeclaration()) {
+            if (F.isDeclaration() || skipped_fns.contains(&F)) {
                 continue;
             }
             const std::string caller_raw = F.getName().str();
@@ -151,11 +220,14 @@ namespace traceql {
                     CB->setCalledFunction(Fn);
                 } else {
                     std::vector<llvm::Value *> args;
+                    std::vector<int> arg_idx_map;
                     args.reserve(CB->arg_size());
+                    arg_idx_map.reserve(CB->arg_size());
                     for (unsigned i = 0; i < CB->arg_size(); ++i) {
                         args.push_back(CB->getArgOperand(i));
+                        arg_idx_map.push_back(static_cast<int>(i));
                     }
-                    emitReplacementCall(CB, target, args);
+                    emitReplacementCall(CB, target, args, buildRemappedAttrs(Ctx, CB, arg_idx_map));
                 }
                 ++stats.calls_rewritten;
                 ++stats.direct_rewrites;
@@ -174,11 +246,15 @@ namespace traceql {
                 llvm::IRBuilder<> Builder(CB);
                 llvm::Value *FnPtr = Builder.CreateLoad(PtrTy, Slot, rule.to + ".fn");
                 std::vector<llvm::Value *> args;
+                std::vector<int> arg_idx_map;
                 args.reserve(CB->arg_size());
+                arg_idx_map.reserve(CB->arg_size());
                 for (unsigned i = 0; i < CB->arg_size(); ++i) {
                     args.push_back(CB->getArgOperand(i));
+                    arg_idx_map.push_back(static_cast<int>(i));
                 }
-                emitReplacementCall(CB, llvm::FunctionCallee(OrigFT, FnPtr), args);
+                emitReplacementCall(CB, llvm::FunctionCallee(OrigFT, FnPtr), args,
+                                    buildRemappedAttrs(Ctx, CB, arg_idx_map));
                 ++stats.calls_rewritten;
                 ++stats.table_rewrites;
                 continue;
@@ -190,23 +266,38 @@ namespace traceql {
             }
             std::vector<llvm::Value *> new_args;
             std::vector<llvm::Type *> new_param_tys;
+            std::vector<int> new_to_old_arg;
+            // Preserve `sret` in slot 0 when original call returns a large object via hidden pointer.
+            const bool has_sret0 = CB->arg_size() > 0 && CB->paramHasAttr(0, llvm::Attribute::StructRet);
+            unsigned start_orig = 0;
+            if (has_sret0) {
+                llvm::Value *v = CB->getArgOperand(0);
+                new_args.push_back(v);
+                new_param_tys.push_back(v->getType());
+                new_to_old_arg.push_back(0);
+                start_orig = 1;
+            }
             for (const InterposeArgSpec &spec : rule.prepend_args) {
                 llvm::Value *v = materializeConstArg(Ctx, spec);
                 new_args.push_back(v);
                 new_param_tys.push_back(v->getType());
+                new_to_old_arg.push_back(-1);
             }
             if (rule.arg_map.empty()) {
-                for (unsigned i = 0; i < CB->arg_size(); ++i) {
+                for (unsigned i = start_orig; i < CB->arg_size(); ++i) {
                     llvm::Value *v = CB->getArgOperand(i);
                     new_args.push_back(v);
                     new_param_tys.push_back(v->getType());
+                    new_to_old_arg.push_back(static_cast<int>(i));
                 }
             } else {
                 for (int idx : rule.arg_map) {
-                    if (idx >= 0 && static_cast<unsigned>(idx) < CB->arg_size()) {
-                        llvm::Value *v = CB->getArgOperand(static_cast<unsigned>(idx));
+                    const int mapped = has_sret0 ? (idx + 1) : idx;
+                    if (mapped >= 0 && static_cast<unsigned>(mapped) < CB->arg_size()) {
+                        llvm::Value *v = CB->getArgOperand(static_cast<unsigned>(mapped));
                         new_args.push_back(v);
                         new_param_tys.push_back(v->getType());
+                        new_to_old_arg.push_back(mapped);
                     }
                 }
             }
@@ -214,11 +305,12 @@ namespace traceql {
                 llvm::Value *v = materializeConstArg(Ctx, spec);
                 new_args.push_back(v);
                 new_param_tys.push_back(v->getType());
+                new_to_old_arg.push_back(-1);
             }
             llvm::FunctionType *ProxyFT =
                 llvm::FunctionType::get(OrigFT->getReturnType(), new_param_tys, false);
             llvm::FunctionCallee proxy_callee = M.getOrInsertFunction(rule.to, ProxyFT);
-            emitReplacementCall(CB, proxy_callee, new_args);
+            emitReplacementCall(CB, proxy_callee, new_args, buildRemappedAttrs(Ctx, CB, new_to_old_arg));
             ++stats.calls_rewritten;
             ++stats.proxy_rewrites;
         }
