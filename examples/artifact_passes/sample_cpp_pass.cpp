@@ -5,7 +5,10 @@
 //   c++ -std=c++20 -O2 -shared -fPIC \
 //       -I<traceql_root> -I<traceql_root>/third_party/nlohmann/include \
 //       sample_cpp_pass.cpp -o libsample_cpp_pass.so
-#include "traceql_artifact/sdk/ArtifactSDK.h"
+#include "traceql_artifact/sdk/Artifact.h"
+#include "traceql_artifact/sdk/Diagnostics.h"
+#include "traceql_artifact/sdk/Options.h"
+#include "traceql_artifact/sdk/Pass.h"
 
 namespace ta = traceql::artifact;
 
