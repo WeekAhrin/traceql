@@ -245,7 +245,7 @@
       "requireHotOrLoop": true,
       "rawExact": [],
       "demangledSubstrings": [
-        "bgfx::frame"
+        "bgfx::readTexture"
       ],
       "excludeSubstrings": [],
       "backend": "bgfx"
