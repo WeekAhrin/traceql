@@ -271,6 +271,8 @@ namespace traceql::shader_detail {
                                    countWholeWord(code, "half3") + countWholeWord(code, "half4") +
                                    countWholeWord(code, "mediump") + countWholeWord(code, "lowp") +
                                    countWholeWord(code, "float16_t") + countWholeWord(code, "min16float") +
+                                   countWholeWord(code, "rhalf") + countWholeWord(code, "rhalf2") +
+                                   countWholeWord(code, "rhalf3") + countWholeWord(code, "rhalf4") +
                                    countWholeWord(code, "f16");
         const uint32_t fp32_hits = countWholeWord(code, "float") + countWholeWord(code, "vec2") +
                                    countWholeWord(code, "vec3") + countWholeWord(code, "vec4") +
