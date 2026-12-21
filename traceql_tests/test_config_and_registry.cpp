@@ -442,6 +442,7 @@ TEST(TraceqlConfigTest, ValidatesSchemaVersionAndUnknownKeys) {
         out << R"({
             "$schema": "./schemas/traceql.schema.json",
             "version": 99,
+            "warnings_as_errors": true,
             "warrningsAsErrors": true
         })";
     }
@@ -452,7 +453,19 @@ TEST(TraceqlConfigTest, ValidatesSchemaVersionAndUnknownKeys) {
     std::filesystem::remove(cfg_path, ec);
 
     EXPECT_EQ(cfg.config_version, 99);
-    ASSERT_EQ(cfg.config_warnings.size(), 2u);
+    EXPECT_TRUE(cfg.warnings_as_errors);
+    ASSERT_EQ(cfg.config_warnings.size(), 3u);
     EXPECT_NE(cfg.config_warnings[0].find("newer than supported"), std::string::npos);
-    EXPECT_NE(cfg.config_warnings[1].find("warrningsAsErrors"), std::string::npos);
+    bool saw_deprecated = false;
+    bool saw_unknown = false;
+    for (const std::string &w : cfg.config_warnings) {
+        if (w.find("deprecated") != std::string::npos && w.find("warningsAsErrors") != std::string::npos) {
+            saw_deprecated = true;
+        }
+        if (w.find("warrningsAsErrors") != std::string::npos) {
+            saw_unknown = true;
+        }
+    }
+    EXPECT_TRUE(saw_deprecated);
+    EXPECT_TRUE(saw_unknown);
 }

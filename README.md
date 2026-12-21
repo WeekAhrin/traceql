@@ -99,4 +99,4 @@ cmake -S . -B build-full -G Ninja -DCMAKE_BUILD_TYPE=Release \
 - [Usage, CMake/GTest & CLI Reference](traceql_docs/usage.md)
 - [Analysis Stages & Output Formats](traceql_docs/analysis-and-formats.md)
 - [CI Workflow Template](traceql_docs/ci/traceql-template.yml)
-- [Low-Level Performance Rules Backlog](TODO_PERF_RULES.md)
+- [Low-Level Performance Rules Backlog](TODO.txt)

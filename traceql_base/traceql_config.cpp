@@ -419,9 +419,37 @@ namespace traceql {
             "entropy_threshold", "entropyThreshold", "min_score", "minScore",
             "target_abis", "targetAbis", "domains", "enabledDomains", "enabled_domains",
         };
+        static const std::unordered_map<std::string, std::string> kDeprecatedTopLevelKeys = {
+            {"exclude_paths", "ignore.paths"},
+            {"exclude_symbols", "ignore.symbols"},
+            {"hot_functions", "hotFunctions"},
+            {"trace_zone_markers", "traceZoneMarkers"},
+            {"frame_present_apis", "framePresentApis"},
+            {"gpu_backends", "gpuBackends"},
+            {"gpu_state_churn_apis", "gpuStateChurnApis"},
+            {"gpu_sync_stall_apis", "gpuSyncStallApis"},
+            {"gpu_shader_submit_apis", "gpuShaderSubmitApis"},
+            {"hot_alloc_apis", "hotAllocApis"},
+            {"rules_dir", "rulesDir"},
+            {"auto_trace", "autoTrace"},
+            {"auto_gpu", "autoGpu"},
+            {"warnings_as_errors", "warningsAsErrors"},
+            {"fail_on", "failOn"},
+            {"error_rules", "errorRules"},
+            {"custom_rules", "customRules"},
+            {"risk_threshold", "riskThreshold"},
+            {"entropy_threshold", "entropyThreshold"},
+            {"min_score", "minScore"},
+            {"target_abis", "targetAbis"},
+            {"enabled_domains", "enabledDomains"},
+        };
         for (auto it = doc.begin(); it != doc.end(); ++it) {
             if (!kKnownTopLevelKeys.contains(it.key())) {
                 config_warnings.push_back("unknown config key '" + it.key() + "' in " + path.string());
+            } else if (auto dep_it = kDeprecatedTopLevelKeys.find(it.key());
+                       dep_it != kDeprecatedTopLevelKeys.end()) {
+                config_warnings.push_back("deprecated config key '" + it.key() + "' in " + path.string() +
+                                          "; use '" + dep_it->second + "' instead.");
             }
         }
         for (const std::string &w : config_warnings) {
