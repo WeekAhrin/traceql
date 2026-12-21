@@ -3,6 +3,7 @@
 #include "traceql_analysis/behavior_classifier.h"
 #include "traceql_analysis/perf_analyzer.h"
 #include "traceql_analysis/taint_tracker.h"
+#include "traceql_plugin/ast_diag_policy.h"
 #include "traceql_patterns/call_pattern.h"
 #include "traceql_base/header_classifier.h"
 #include "traceql_base/rule_registry.h"
@@ -250,10 +251,23 @@ namespace traceql {
         std::string mangleDeclName(const clang::FunctionDecl *FD) const;
         std::string classifyArgShape(const clang::Expr *arg, bool &is_const_out) const;
 
+      public:
+        /// @brief Sets the active compile-time diagnostic policy (Note/Warning/Error/Off).
+        void setDiagPolicy(AstDiagPolicy policy) noexcept {
+            diag_policy_ = policy;
+        }
+
+        /// @brief Returns the active compile-time diagnostic policy.
+        [[nodiscard]] const AstDiagPolicy &diagPolicy() const noexcept {
+            return diag_policy_;
+        }
+
+      private:
         clang::CompilerInstance &ci_;
         clang::SourceManager &sm_;
         clang::DiagnosticsEngine &diags_;
         unsigned diag_id_{0};
+        AstDiagPolicy diag_policy_{};
         TargetPlatform platform_{TargetPlatform::Auto};
         CallPatternCollector *collector_{nullptr};
         TraceqlConfig config_;

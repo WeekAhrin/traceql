@@ -342,6 +342,7 @@ set_target_properties(TraceQLIR PROPERTIES PREFIX "")
 
 # 5. Clang Plugin
 add_library(TraceQL SHARED
+    traceql_plugin/ast_diag_policy.cpp
     traceql_plugin/ast_expr_visitor.cpp
     traceql_plugin/ast_helpers.cpp
     traceql_plugin/ast_obfuscation_helpers.cpp

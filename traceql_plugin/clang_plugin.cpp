@@ -1,6 +1,7 @@
 #include "traceql_analysis/dataset_loader.h"
 #include "traceql_patterns/behavior_rule_emitter.h"
 #include "traceql_patterns/call_pattern.h"
+#include "traceql_plugin/ast_diag_policy.h"
 #include "traceql_plugin/ast_visitor.h"
 #include "traceql_base/binary_symbol_parser.h"
 #include "traceql_base/traceql_config.h"
@@ -45,6 +46,7 @@ namespace traceql {
             bool strict_behavior_warn{false};
             std::vector<std::string> dataset_paths;
             std::string config_path;
+            std::vector<std::string> diag_flags;
         };
 
         bool endsWithInsensitive(std::string_view text, std::string_view suffix) {
@@ -150,9 +152,16 @@ namespace traceql {
       public:
         RuntimeDependencyConsumer(clang::CompilerInstance &CI, PluginOptions options)
             : CI_(CI), options_(std::move(options)),
-              diag_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Note,
-                                                           "external link candidate '%0' (%1) target: "
-                                                           "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+              diag_note_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Note,
+                                                                "external runtime dependency '%0' (%1) target: "
+                                                                "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+              diag_warn_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Warning,
+                                                                "external runtime dependency '%0' (%1) target: "
+                                                                "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+              diag_error_id_(CI.getDiagnostics().getCustomDiagID(clang::DiagnosticsEngine::Error,
+                                                                 "external runtime dependency '%0' (%1) target: "
+                                                                 "[%2] library: [%3] category: [%4] defined in: [%5] (%6)")),
+              diag_id_(diag_warn_id_),
               behavior_diag_id_(CI.getDiagnostics().getCustomDiagID(
                   clang::DiagnosticsEngine::Warning,
                   "Behavioral risk finding [%0] (severity=%1, risk=%2) in '%3': %4")) {
@@ -188,8 +197,18 @@ namespace traceql {
                 config = TraceqlConfig::discoverAndLoad(start_dir);
             }
 
+            AstDiagPolicy diag_policy;
+            diag_policy.diag_note_id = diag_note_id_;
+            diag_policy.diag_warn_id = diag_warn_id_;
+            diag_policy.diag_error_id = diag_error_id_;
+            diag_policy.applyConfig(config);
+            for (const std::string &flag : options_.diag_flags) {
+                (void)diag_policy.applyPluginFlag(flag);
+            }
+
             CallPatternCollector collector;
             RuntimeDependencyVisitor visitor(CI_, diag_id_, platform_, &collector, std::move(config));
+            visitor.setDiagPolicy(diag_policy);
             visitor.TraverseDecl(ctx.getTranslationUnitDecl());
 
             if (!options_.emit_patterns_path.empty()) {
@@ -306,6 +325,9 @@ namespace traceql {
       private:
         clang::CompilerInstance &CI_;
         PluginOptions options_;
+        unsigned diag_note_id_{0};
+        unsigned diag_warn_id_{0};
+        unsigned diag_error_id_{0};
         unsigned diag_id_{0};
         unsigned behavior_diag_id_{0};
         TargetPlatform platform_{TargetPlatform::Auto};
@@ -366,6 +388,12 @@ namespace traceql {
                     options_.dataset_paths.push_back(arg.substr(13));
                 } else if (arg.rfind("--config=", 0) == 0) {
                     options_.config_path = arg.substr(9);
+                } else if (arg == "--Werror" || arg == "-Werror" ||
+                           arg.rfind("--Werror=", 0) == 0 || arg.rfind("-Werror=", 0) == 0 ||
+                           arg.rfind("--Wno-", 0) == 0 || arg.rfind("-Wno-", 0) == 0 ||
+                           arg.rfind("--Wnote-", 0) == 0 ||
+                           (arg.rfind("--W", 0) == 0 && arg.size() > 3)) {
+                    options_.diag_flags.push_back(arg);
                 }
             }
             return true;

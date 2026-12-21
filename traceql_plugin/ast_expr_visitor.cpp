@@ -251,10 +251,18 @@ namespace traceql {
                                                   std::string_view category, std::string_view library,
                                                   std::string_view header, bool replaceable,
                                                   clang::SourceLocation loc) {
-        diags_.Report(loc, diag_id_) << std::string(name) << usage_type << getPlatformName(platform_)
-                                     << std::string(library) << std::string(category) << std::string(header)
-                                     << (replaceable ? "candidate for freestanding inline replacement"
-                                                     : "host OS / runtime dependency");
+        unsigned target_diag = diag_id_;
+        if (diag_policy_.diag_warn_id != 0 || diag_policy_.diag_error_id != 0 || diag_policy_.diag_note_id != 0) {
+            const AstDiagLevel level = diag_policy_.levelForExternal(category, library);
+            target_diag = diag_policy_.diagIdForLevel(level);
+            if (target_diag == 0) {
+                return;
+            }
+        }
+        diags_.Report(loc, target_diag) << std::string(name) << usage_type << getPlatformName(platform_)
+                                        << std::string(library) << std::string(category) << std::string(header)
+                                        << (replaceable ? "candidate for freestanding inline replacement"
+                                                        : "host OS / runtime dependency");
     }
 
     std::string RuntimeDependencyVisitor::mangleDeclName(const clang::FunctionDecl *FD) const {
