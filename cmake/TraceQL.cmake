@@ -217,6 +217,9 @@ function(traceql_attach TARGET_NAME)
             else()
                 list(APPEND _pb_args "--analyze-binary" "$<TARGET_FILE:${TARGET_NAME}>")
             endif()
+            if(EXISTS "${CMAKE_BINARY_DIR}/compile_commands.json")
+                list(APPEND _pb_args "--compile-commands" "${CMAKE_BINARY_DIR}/compile_commands.json")
+            endif()
             add_custom_command(TARGET "${TARGET_NAME}" POST_BUILD
                 COMMAND "${_tq_bin}" ${_pb_args}
                 COMMENT "[TraceQL] Post-build binary analysis: ${TARGET_NAME}"

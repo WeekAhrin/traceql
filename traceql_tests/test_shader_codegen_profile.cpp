@@ -222,6 +222,33 @@ TEST(CodegenAnalyzerTest, ParsesReadelfDepsAndReconcilesAstCalls) {
     EXPECT_EQ(reconciled.eliminated_in_link[0].symbol, "helperFromStaticLib");
     ASSERT_EQ(reconciled.binary_only.size(), 1u);
     EXPECT_EQ(reconciled.binary_only[0], "sin");
+
+    // Verify ldd parsing and per-library grouping (including unused lib detection).
+    const std::string_view ldd_txt =
+        "\tlinux-vdso.so.1 (0x00007fff12340000)\n"
+        "\tlibc.so.6 => /lib64/libc.so.6 (0x00007f0000000000)\n"
+        "\tlibm.so.6 => /lib64/libm.so.6 (0x00007f0000200000)\n";
+    const auto ldd_paths = parseLddPaths(ldd_txt);
+    ASSERT_EQ(ldd_paths.size(), 2u);
+    EXPECT_EQ(ldd_paths.at("libc.so.6"), "/lib64/libc.so.6");
+
+    BinaryDependencyInfo grouped = deps;
+    grouped.needed_libs.push_back("libunused.so.1");
+    grouped.imported_symbols.push_back("__gmon_start__");
+    const std::unordered_map<std::string, std::string> sym_to_lib = {
+        {"malloc", "libc.so.6"},
+        {"sin", "libm.so.6"},
+    };
+    groupImportsByLibrary(grouped, ldd_paths, sym_to_lib);
+    ASSERT_EQ(grouped.libs_by_name.size(), 3u);
+    EXPECT_EQ(grouped.libs_by_name[0].soname, "libc.so.6");
+    EXPECT_EQ(grouped.libs_by_name[0].resolved_path, "/lib64/libc.so.6");
+    ASSERT_EQ(grouped.libs_by_name[0].symbols.size(), 1u);
+    EXPECT_EQ(grouped.libs_by_name[0].symbols[0], "malloc");
+    ASSERT_EQ(grouped.unused_libs.size(), 1u);
+    EXPECT_EQ(grouped.unused_libs[0], "libunused.so.1");
+    ASSERT_EQ(grouped.unresolved_imports.size(), 1u);
+    EXPECT_EQ(grouped.unresolved_imports[0], "__gmon_start__");
 }
 #endif
 

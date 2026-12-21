@@ -211,6 +211,7 @@ if(TRACEQL_ENABLE_CODEGEN)
         traceql_codegen/codegen_deps.cpp
         traceql_codegen/codegen_helpers.cpp
     )
+    list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS TraceQLSymbols)
     set(TRACEQL_HAS_CODEGEN_ANALYZER_VAL 1)
     if(TRACEQL_FETCH_CODEGEN_DEPS)
         include(FetchContent)

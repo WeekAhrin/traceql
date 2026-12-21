@@ -141,15 +141,70 @@ namespace traceql {
         if (!bin_deps.tool_available || (bin_deps.needed_libs.empty() && bin_deps.imported_symbols.empty())) {
             return;
         }
-        if (!bin_deps.needed_libs.empty()) {
-            std::cout << "\xe2\x94\x82   libs:    ";
-            for (size_t i = 0; i < bin_deps.needed_libs.size(); ++i) {
-                if (i > 0) {
-                    std::cout << ", ";
+        if (!bin_deps.libs_by_name.empty()) {
+            for (const auto &lib : bin_deps.libs_by_name) {
+                std::cout << "\xe2\x94\x82   " << lib.soname;
+                if (!lib.resolved_path.empty()) {
+                    std::cout << " (" << lib.resolved_path << ")";
                 }
-                std::cout << bin_deps.needed_libs[i];
+                if (lib.symbols.empty()) {
+                    std::cout << " — unused (0 direct imports, consider -Wl,--as-needed)\n";
+                    continue;
+                }
+                std::cout << " — " << lib.symbols.size() << " symbol" << (lib.symbols.size() == 1 ? "" : "s") << ":\n";
+                const size_t limit = std::min<size_t>(12, lib.symbols.size());
+                std::cout << "\xe2\x94\x82     ";
+                for (size_t i = 0; i < limit; ++i) {
+                    if (i > 0) {
+                        std::cout << ", ";
+                    }
+                    std::cout << lib.symbols[i];
+                }
+                if (lib.symbols.size() > limit) {
+                    std::cout << " (+" << (lib.symbols.size() - limit) << " more)";
+                }
+                std::cout << "\n";
             }
-            std::cout << "\n";
+            if (!bin_deps.unresolved_imports.empty()) {
+                const size_t limit = std::min<size_t>(12, bin_deps.unresolved_imports.size());
+                std::cout << "\xe2\x94\x82   weak/unresolved — " << bin_deps.unresolved_imports.size() << " symbol"
+                          << (bin_deps.unresolved_imports.size() == 1 ? "" : "s") << ":\n\xe2\x94\x82     ";
+                for (size_t i = 0; i < limit; ++i) {
+                    if (i > 0) {
+                        std::cout << ", ";
+                    }
+                    std::cout << bin_deps.unresolved_imports[i];
+                }
+                if (bin_deps.unresolved_imports.size() > limit) {
+                    std::cout << " (+" << (bin_deps.unresolved_imports.size() - limit) << " more)";
+                }
+                std::cout << "\n";
+            }
+        } else {
+            if (!bin_deps.needed_libs.empty()) {
+                std::cout << "\xe2\x94\x82   libs:    ";
+                for (size_t i = 0; i < bin_deps.needed_libs.size(); ++i) {
+                    if (i > 0) {
+                        std::cout << ", ";
+                    }
+                    std::cout << bin_deps.needed_libs[i];
+                }
+                std::cout << "\n";
+            }
+            if (!bin_deps.imported_symbols.empty()) {
+                const size_t limit = std::min<size_t>(12, bin_deps.imported_symbols.size());
+                std::cout << "\xe2\x94\x82   imports: ";
+                for (size_t i = 0; i < limit; ++i) {
+                    if (i > 0) {
+                        std::cout << ", ";
+                    }
+                    std::cout << bin_deps.imported_symbols[i];
+                }
+                if (bin_deps.imported_symbols.size() > limit) {
+                    std::cout << " (+" << (bin_deps.imported_symbols.size() - limit) << " more)";
+                }
+                std::cout << "\n";
+            }
         }
         if (!reconciled.confirmed.empty()) {
             const size_t limit = std::min<size_t>(10, reconciled.confirmed.size());
@@ -180,20 +235,6 @@ namespace traceql {
             }
             if (reconciled.eliminated_in_link.size() > limit) {
                 std::cout << " (+" << (reconciled.eliminated_in_link.size() - limit) << " more)";
-            }
-            std::cout << "\n";
-        }
-        if (!bin_deps.imported_symbols.empty()) {
-            const size_t limit = std::min<size_t>(12, bin_deps.imported_symbols.size());
-            std::cout << "\xe2\x94\x82   imports: ";
-            for (size_t i = 0; i < limit; ++i) {
-                if (i > 0) {
-                    std::cout << ", ";
-                }
-                std::cout << bin_deps.imported_symbols[i];
-            }
-            if (bin_deps.imported_symbols.size() > limit) {
-                std::cout << " (+" << (bin_deps.imported_symbols.size() - limit) << " more)";
             }
             std::cout << "\n";
         }

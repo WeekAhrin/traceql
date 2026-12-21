@@ -1,14 +1,21 @@
 #include "traceql_codegen/codegen_deps.h"
 
+#include "traceql_base/binary_symbol_parser.h"
 #include "traceql_codegen/codegen_internal.h"
 #include "traceql_patterns/call_pattern.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+#if defined(__GNUC__) || defined(__clang__)
+#include <cxxabi.h>
+#endif
 
 namespace traceql {
 
@@ -44,7 +51,51 @@ namespace traceql {
             return std::string(trimView(line.substr(lb + 1, rb - lb - 1)));
         }
 
+        void indexExportsFromNm(const std::string &so_path, const std::string &soname,
+                                std::unordered_map<std::string, std::string> &sym_to_lib) {
+            if (!CodegenAnalyzer::isToolAvailable("nm")) {
+                return;
+            }
+            const std::string out =
+                captureCommand("nm -D --defined-only " + shellQuote(so_path) + " 2>/dev/null");
+            std::istringstream iss(out);
+            std::string line;
+            while (std::getline(iss, line)) {
+                std::istringstream row(line);
+                std::string addr, type, sym;
+                if (!(row >> addr >> type >> sym)) {
+                    continue;
+                }
+                const std::string clean(stripSymbolVersion(sym));
+                if (!clean.empty() && !sym_to_lib.contains(clean)) {
+                    sym_to_lib.emplace(clean, soname);
+                }
+            }
+        }
+
     } // namespace
+
+    std::string demangleSymbolIfPossible(std::string_view raw) {
+        if (raw.empty()) {
+            return {};
+        }
+#if defined(__GNUC__) || defined(__clang__)
+        if (raw.size() >= 2 && raw[0] == '_' && raw[1] == 'Z') {
+            int status = 0;
+            std::string null_term(raw);
+            char *demangled = abi::__cxa_demangle(null_term.c_str(), nullptr, nullptr, &status);
+            if (status == 0 && demangled != nullptr) {
+                std::string out(demangled);
+                std::free(demangled);
+                return out;
+            }
+            if (demangled != nullptr) {
+                std::free(demangled);
+            }
+        }
+#endif
+        return std::string(raw);
+    }
 
     BinaryDependencyInfo parseReadelfDeps(std::string_view text) {
         BinaryDependencyInfo info;
@@ -62,11 +113,6 @@ namespace traceql {
                 continue;
             }
 
-            // Dynamic symbol table row:
-            //   12: 0000000000000000 0 FUNC GLOBAL DEFAULT UND malloc@GLIBC_2.2.5 (2)
-            if (line.find(" UND ") == std::string::npos) {
-                continue;
-            }
             std::istringstream row(line);
             std::vector<std::string> tokens;
             std::string tok;
@@ -76,16 +122,39 @@ namespace traceql {
             if (tokens.size() < 8) {
                 continue;
             }
-            if (tokens[6] != "UND") {
-                continue;
+            if (tokens[6] == "UND") {
+                const std::string_view sym = stripSymbolVersion(tokens[7]);
+                if (!sym.empty() && sym != "_") {
+                    pushUnique(info.imported_symbols, seen_syms, std::string(sym));
+                }
+            } else if (tokens[3] == "FUNC" && tokens[6] != "ABS") {
+                ++info.internal_defined_count;
             }
-            const std::string_view sym = stripSymbolVersion(tokens[7]);
-            if (sym.empty() || sym == "_") {
-                continue;
-            }
-            pushUnique(info.imported_symbols, seen_syms, std::string(sym));
         }
         return info;
+    }
+
+    std::unordered_map<std::string, std::string> parseLddPaths(std::string_view ldd_text) {
+        std::unordered_map<std::string, std::string> result;
+        std::istringstream iss{std::string(ldd_text)};
+        std::string line;
+        while (std::getline(iss, line)) {
+            const size_t arrow = line.find("=>");
+            if (arrow == std::string::npos) {
+                continue;
+            }
+            const std::string_view sv(line);
+            const std::string_view soname = trimView(sv.substr(0, arrow));
+            std::string_view rhs = trimView(sv.substr(arrow + 2));
+            const size_t sp = rhs.find(' ');
+            if (sp != std::string_view::npos) {
+                rhs = rhs.substr(0, sp);
+            }
+            if (!soname.empty() && !rhs.empty() && rhs.front() == '/') {
+                result.emplace(std::string(soname), std::string(rhs));
+            }
+        }
+        return result;
     }
 
     BinaryDependencyInfo parseMachODeps(std::string_view otool_text, std::string_view nm_text) {
@@ -125,6 +194,47 @@ namespace traceql {
         return info;
     }
 
+    void groupImportsByLibrary(BinaryDependencyInfo &info,
+                               const std::unordered_map<std::string, std::string> &ldd_paths,
+                               const std::unordered_map<std::string, std::string> &sym_to_lib) {
+        info.libs_by_name.clear();
+        info.unused_libs.clear();
+        info.unresolved_imports.clear();
+
+        std::unordered_map<std::string, size_t> lib_index;
+        info.libs_by_name.reserve(info.needed_libs.size());
+        for (const std::string &soname : info.needed_libs) {
+            ResolvedLibDeps entry;
+            entry.soname = soname;
+            if (auto it = ldd_paths.find(soname); it != ldd_paths.end()) {
+                entry.resolved_path = it->second;
+            }
+            lib_index.emplace(soname, info.libs_by_name.size());
+            info.libs_by_name.push_back(std::move(entry));
+        }
+
+        for (const std::string &sym : info.imported_symbols) {
+            const std::string clean(stripSymbolVersion(sym));
+            auto it = sym_to_lib.find(clean);
+            if (it == sym_to_lib.end()) {
+                info.unresolved_imports.push_back(demangleSymbolIfPossible(clean));
+                continue;
+            }
+            auto lib_it = lib_index.find(it->second);
+            if (lib_it == lib_index.end()) {
+                info.unresolved_imports.push_back(demangleSymbolIfPossible(clean));
+                continue;
+            }
+            info.libs_by_name[lib_it->second].symbols.push_back(demangleSymbolIfPossible(clean));
+        }
+
+        for (const auto &entry : info.libs_by_name) {
+            if (entry.symbols.empty()) {
+                info.unused_libs.push_back(entry.soname);
+            }
+        }
+    }
+
     BinaryDependencyInfo extractBinaryDependencies(const std::filesystem::path &binary_path) {
         BinaryDependencyInfo info;
         const std::string quoted_bin = shellQuote(binary_path.string());
@@ -136,6 +246,32 @@ namespace traceql {
                 info = parseReadelfDeps(out);
                 info.tool_available = true;
                 info.tool_used = std::string(tool);
+
+                std::unordered_map<std::string, std::string> ldd_paths;
+                if (CodegenAnalyzer::isToolAvailable("ldd")) {
+                    ldd_paths = parseLddPaths(captureCommand("ldd " + quoted_bin + " 2>/dev/null"));
+                }
+
+                std::unordered_map<std::string, std::string> sym_to_lib;
+                for (const std::string &soname : info.needed_libs) {
+                    auto pit = ldd_paths.find(soname);
+                    if (pit == ldd_paths.end()) {
+                        continue;
+                    }
+                    std::vector<std::string> exports;
+                    std::string parsed_soname;
+                    if (parseElfExports(pit->second, exports, parsed_soname) && !exports.empty()) {
+                        for (const std::string &sym : exports) {
+                            const std::string clean(stripSymbolVersion(sym));
+                            if (!clean.empty() && !sym_to_lib.contains(clean)) {
+                                sym_to_lib.emplace(clean, soname);
+                            }
+                        }
+                    } else {
+                        indexExportsFromNm(pit->second, soname, sym_to_lib);
+                    }
+                }
+                groupImportsByLibrary(info, ldd_paths, sym_to_lib);
                 return info;
             }
         }

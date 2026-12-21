@@ -333,6 +333,9 @@ namespace traceql {
                 reconciled_deps_summary = reconcileExternalDeps(aggregator.records(), bin_deps_summary);
                 std::string dep_det = std::to_string(bin_deps_summary.needed_libs.size()) + " libs, " +
                                       std::to_string(bin_deps_summary.imported_symbols.size()) + " imports";
+                if (!bin_deps_summary.unused_libs.empty()) {
+                    dep_det += " (" + std::to_string(bin_deps_summary.unused_libs.size()) + " unused)";
+                }
                 if (!aggregator.records().empty()) {
                     dep_det += " (" + std::to_string(reconciled_deps_summary.confirmed.size()) + " ast-confirmed, " +
                                std::to_string(reconciled_deps_summary.eliminated_in_link.size()) + " dropped)";
