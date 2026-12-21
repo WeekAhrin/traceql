@@ -1,4 +1,5 @@
 #include "traceql_ir/ir_pass.h"
+#include "traceql_ir/ir_annotations.h"
 #include "traceql_ir/ir_internal.h"
 #include "traceql_interpose/ir_interpose_pass.h"
 
@@ -440,6 +441,7 @@ namespace traceql {
 
         llvm::FunctionAnalysisManager &FAM =
             MAM.getResult<llvm::FunctionAnalysisManagerModuleProxy>(M).getManager();
+        const auto fn_annotations = collectFunctionAnnotations(M);
 
         for (llvm::Function &F : M) {
             if (ctx.auto_cold) {
@@ -463,13 +465,18 @@ namespace traceql {
             const bool fn_has_inttoptr = functionHasIntToPtr(F);
             std::vector<std::pair<std::string, const llvm::Instruction *>> stack_strings;
 
-            bool skip_perf = isSystemOrInternalFunction(F, caller_name, rules) || config.isSymbolExcluded(caller_name);
+            const auto ann_it = fn_annotations.find(&F);
+            const FunctionAnnotations *fn_ann = (ann_it != fn_annotations.end()) ? &ann_it->second : nullptr;
+
+            bool skip_perf = (fn_ann != nullptr && fn_ann->cold) ||
+                             isSystemOrInternalFunction(F, caller_name, rules) ||
+                             config.isSymbolExcluded(caller_name);
             llvm::LoopInfo *LI = skip_perf ? nullptr : &FAM.getResult<llvm::LoopAnalysis>(F);
             const bool has_loops = (LI != nullptr && !LI->empty());
 
             FunctionPerfMetric fn_metric;
             fn_metric.name = caller_name;
-            fn_metric.is_hot_named = rules.isHotFunction(caller_name);
+            fn_metric.is_hot_named = (fn_ann != nullptr && fn_ann->hot) || rules.isHotFunction(caller_name);
             if (!skip_perf) {
                 const llvm::DISubprogram *SP = F.getSubprogram();
                 if (SP != nullptr && !isSystemOrExcludedPath(SP->getDirectory(), SP->getFilename(), config)) {
@@ -504,6 +511,14 @@ namespace traceql {
             }
 
             FunctionScanState st;
+            if (fn_ann != nullptr) {
+                st.ann_hot = fn_ann->hot;
+                st.ann_cold = fn_ann->cold;
+                st.ann_no_auto_trace = fn_ann->no_auto_trace;
+                st.ann_force_trace = fn_ann->force_trace;
+                st.ann_no_alloc = fn_ann->no_alloc;
+                st.ann_suppressed_rules = fn_ann->suppressed_rules;
+            }
             for (const llvm::Argument &Arg : F.args()) {
                 if (Arg.getType()->isFPOrFPVectorTy()) {
                     ++st.fn_live_fp_values;
@@ -573,6 +588,7 @@ namespace traceql {
             }
 
             if (!skip_perf) {
+                const size_t pf_start = perf_findings.size();
                 checkFunctionPostAbiAndPlatform(ctx, F, caller_name, fn_metric, has_loops, st);
                 if (fn_metric.pointer_chasing_loads > 0) {
                     std::string p_file;
@@ -622,6 +638,13 @@ namespace traceql {
                         "Hot/looping function lacks trace zone", caller_name, fn_metric.file, fn_metric.line, 0,
                         15u, "Non-trivial hot/looping function has no Tracy/TraceQL instrumentation",
                         "Add ZoneScoped or enable -traceql-auto-trace for automatic zone instrumentation.");
+                }
+                if (fn_ann != nullptr && !fn_ann->suppressed_rules.empty()) {
+                    perf_findings.erase(
+                        std::remove_if(perf_findings.begin() + static_cast<std::ptrdiff_t>(pf_start),
+                                       perf_findings.end(),
+                                       [&](const PerfFinding &pf) { return fn_ann->isRuleSuppressed(pf.rule_id); }),
+                        perf_findings.end());
                 }
                 function_metrics.push_back(std::move(fn_metric));
             }

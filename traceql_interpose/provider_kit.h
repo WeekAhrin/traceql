@@ -1,7 +1,5 @@
 #pragma once
 
-#include "traceql_base/traceql_annotations.h"
-
 /// @file provider_kit.h
 /// @brief Lightweight markers and helpers for user-supplied TraceQL interposition providers.
 ///        Place provider source files in a dedicated `traceql_providers/` directory and

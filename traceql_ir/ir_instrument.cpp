@@ -110,8 +110,8 @@ namespace traceql::ir_internal {
         return true;
     }();
 
-    if (ctx.auto_trace && can_auto_trace && !fn_metric.has_trace_zone &&
-        (fn_metric.loop_depth > 0 || F.size() >= ctx.thresholds.auto_trace_min_blocks) &&
+    if (ctx.auto_trace && can_auto_trace && !st.ann_no_auto_trace && !fn_metric.has_trace_zone &&
+        (st.ann_force_trace || fn_metric.loop_depth > 0 || F.size() >= ctx.thresholds.auto_trace_min_blocks) &&
         caller_name.find("__traceql_") == std::string::npos &&
         F.getName().find("__traceql_") == llvm::StringRef::npos && !F.getEntryBlock().empty()) {
         llvm::LLVMContext &Ctx = ctx.M.getContext();

@@ -339,6 +339,7 @@ target_link_libraries(TraceQLInterpose PUBLIC
 add_library(TraceQLIR SHARED
     traceql_interpose/ir_interpose_pass.cpp
     traceql_ir/ir_abi_rules.cpp
+    traceql_ir/ir_annotations.cpp
     traceql_ir/ir_gpu_soc_rules.cpp
     traceql_ir/ir_helpers.cpp
     traceql_ir/ir_instrument.cpp
