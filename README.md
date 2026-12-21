@@ -16,7 +16,11 @@ C++20/23/26 static, LLVM IR, and runtime profiler for performance, GPU telemetry
 - `traceql_patterns/` — AST call-pattern collector, MITRE/Sigma/SARIF rule emitter, and `ProjectAggregator`
 - `traceql_ir/` — LLVM New Pass Manager pass (`-O2` L1/L3 locality, pointer-chasing, branch mispredicts, hot-path allocations, GPU/shader churn & stalls, trace coverage, optional `-traceql-auto-trace` / `-traceql-auto-gpu`, and inline-asm/inttoptr security checks)
 - `traceql_plugin/` — Clang AST plugin (struct layout/padding/64B cache-line splits, loop/branch hints, taint/entropy/call-pattern extraction)
+- `traceql_shader/` — Shader analyzer for SPIR-V (built-in parser + optional `SPIRV-Reflect`/`SPIRV-Cross`), GLSL, HLSL, Metal/MSL, WGSL, bgfx `.sc`/`.bin`, plus optional `spirv-val`/`malioc`/`rga` CLI adapters
+- `traceql_codegen/` — Post-codegen machine-code analyzer (`llvm-objdump`/`objdump`, optional `llvm-mca`, optional `Zydis` x86-64 and `Capstone` ARM64 byte decoders)
 - `traceql_runtime/` — Zero-alloc `TraceQLRuntime` static library for CPU auto-trace zones, hardware PMU counters, GPU/shader telemetry (`__traceql_gpu_frame`, `__traceql_gpu_pass`, `__traceql_gpu_shader_enter`/`exit`), and optional Tracy bridge
+- `cmake/` — `TraceQL.cmake` helper (`traceql_attach`) for incremental Ninja/CMake/CTest integration
+- `.github/workflows/` — Reusable `traceql-template.yml` CI workflow (SARIF + `--baseline -Werror`)
 - `traceql_cli/` — Native C++20 parallel runner with SHA-256 + `.d` depfile incremental caching, `--diff-base` PR filtering, `--merge` mode, `--emit-patch` FixIt diff generator, `--bolt` LBR post-link optimization, and executive report output
 - `traceql_tests/` — GoogleTest/GoogleMock test suite (`test_traceql`)
 - `traceql_docs/` — Usage and output format documentation
@@ -26,11 +30,56 @@ C++20/23/26 static, LLVM IR, and runtime profiler for performance, GPU telemetry
 ## Build & Test
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-# Optional: enable Tracy client backend in TraceQLRuntime
-# cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DTRACEQL_ENABLE_TRACY=ON
-cmake --build build -j 4
+# Default build (CPU-only developers download zero GPU/codegen dependencies)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
+
+# Pure CPU-only build (excludes shader & post-codegen modules)
+cmake -S . -B build-cpu -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DTRACEQL_ENABLE_GPU=OFF -DTRACEQL_ENABLE_CODEGEN=OFF
+
+# Full build with optional fetched libs (SPIRV-Reflect, SPIRV-Cross, Zydis, Capstone)
+cmake -S . -B build-full -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DTRACEQL_ENABLE_GPU=ON -DTRACEQL_FETCH_GPU_DEPS=ON \
+  -DTRACEQL_ENABLE_CODEGEN=ON -DTRACEQL_FETCH_CODEGEN_DEPS=ON
+# Optional: -DTRACEQL_FETCH_SPIRV_TOOLS=ON (heavy) -DTRACEQL_ENABLE_TRACY=ON
+```
+
+## Quick Integration (Like GoogleTest)
+
+1. Auto-generate a project-agnostic `.traceql.json` (detects CPU targets, multi-backend GPUs, and shader dirs automatically):
+
+```bash
+./build/traceql --init
+```
+
+2. Attach in `CMakeLists.txt`:
+
+```cmake
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/traceql/cmake")
+include(TraceQL)
+
+traceql_attach(my_app
+  SHADERS "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+  CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/.traceql.json"
+  BASELINE "${CMAKE_CURRENT_SOURCE_DIR}/.traceql/baseline.json"
+  ENABLE_IR          # Incremental TraceQLIR.so pass (Clang)
+  ENABLE_AST         # Incremental TraceQL.so plugin (Clang)
+  PROFILE_RUN        # Run & profile after linking
+  PROFILE_MODE auto  # auto | trace | perf | none
+  PROFILE_TIMEOUT 15 # Guard against hanging GUI/daemon binaries
+  CTEST              # Register TraceQL.<target>.{Binary,Shaders} in CTest
+)
+```
+
+During `cmake --build`, TraceQL prints compact **Rail / Timeline** summaries (use `VERBOSE` for full finding cards and the `├─ hotspots` timing table):
+
+```text
+┌ traceql app
+├─ shaders   59% [######....]  1 warn   ui.frag:2  mali/early-zs-discard-break
+├─ binary   100% [##########]  ok       89 funcs, trace 1 hotspot
+└─ done      99% [##########]  ok       (fail-on=error)
 ```
 
 ## Quick Usage
@@ -74,10 +123,19 @@ TRACEQL_AUTO_TRACE_REPORT=1 TRACEQL_GPU_REPORT=1 TRACEQL_PMU=1 \
 ```json
 {
   "version": 1,
-  "ignore": { "paths": ["third_party/"], "symbols": [] },
-  "analysis": { "minScore": 70, "riskThreshold": 40, "hotFunctions": ["draw", "tick"] },
-  "instrumentation": { "autoTrace": true, "autoGpu": true },
-  "gpu": { "backends": ["vulkan", "opengl", "bgfx"] }
+  "ignore": { "paths": ["third_party/", "build/"], "symbols": [] },
+  "targets": {
+    "cpu": ["sysv-amd64", "win64", "aapcs64"],
+    "gpu": ["vulkan", "metal", "d3d12", "adreno", "mali"],
+    "pairs": [
+      { "name": "desktop-linux", "cpu": "sysv-amd64", "gpu": "vulkan", "memory": "discrete" },
+      { "name": "snapdragon-adreno", "cpu": "aapcs64", "gpu": "adreno", "memory": "uma" }
+    ]
+  },
+  "scoring": { "decay_factor": 0.35, "weight_critical": 8.0, "weight_high": 4.0, "weight_medium": 1.5, "weight_low": 0.25, "weight_info": 0.0 },
+  "warningsAsErrors": false,
+  "failOn": "error",
+  "rules": { "gpu/*": "warn", "cpu/abi/*": "warn" }
 }
 ```
 

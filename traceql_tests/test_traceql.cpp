@@ -16,7 +16,14 @@
 #include "traceql_base/binary_symbol_parser.h"
 #include "traceql_base/remote_symbol_resolver.h"
 #include "traceql_base/rule_registry.h"
+#include "traceql_base/suppression.h"
 #include "traceql_base/traceql_config.h"
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+#include "traceql_codegen/codegen_analyzer.h"
+#endif
+#if !defined(TRACEQL_HAS_GPU_ANALYZER) || TRACEQL_HAS_GPU_ANALYZER
+#include "traceql_shader/shader_analyzer.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -2110,7 +2117,8 @@ TEST(PerfAnalyzerTest, ScoresCleanAndDegradedPrograms) {
     EXPECT_DOUBLE_EQ(bad_report.trace_coverage_pct, 0.0);
 
     const std::string term = PerfAnalyzer::toTerminalReport(bad_report);
-    EXPECT_NE(term.find("Overall Score:"), std::string::npos);
+    EXPECT_NE(term.find("done"), std::string::npos);
+    EXPECT_NE(term.find("% ["), std::string::npos);
     EXPECT_NE(term.find("perf/hot-path-alloc"), std::string::npos);
 
     const std::string json_str = PerfAnalyzer::toJsonReport(bad_report);
@@ -2225,4 +2233,620 @@ TEST(TraceqlConfigTest, LoadsHierarchicalV1SchemaAndRuleOverrides) {
         registry.matchCall(IrRuleKind::GpuStateChurn, "vkCmdBindPipeline", "vkCmdBindPipeline", 1, false);
     ASSERT_NE(gpu_rule, nullptr);
     EXPECT_EQ(gpu_rule->severity, "error");
+}
+
+TEST(TraceqlConfigTest, AbiProfilesAndTripleResolution) {
+    using namespace traceql;
+    const AbiProfile sysv = TraceqlConfig::getAbiProfile("sysv-amd64");
+    EXPECT_EQ(sysv.name, "sysv-amd64");
+    EXPECT_EQ(sysv.int_regs, 6u);
+    EXPECT_EQ(sysv.fp_regs, 8u);
+    EXPECT_FALSE(sysv.shared_slots);
+    EXPECT_EQ(sysv.max_sret_bytes, 16u);
+    EXPECT_TRUE(sysv.counts_this);
+    EXPECT_TRUE(sysv.counts_sret);
+
+    const AbiProfile win64 = TraceqlConfig::getAbiProfile("win64");
+    EXPECT_EQ(win64.name, "win64");
+    EXPECT_EQ(win64.int_regs, 4u);
+    EXPECT_EQ(win64.fp_regs, 4u);
+    EXPECT_TRUE(win64.shared_slots);
+    EXPECT_EQ(win64.max_sret_bytes, 8u);
+
+    const AbiProfile aapcs64 = TraceqlConfig::getAbiProfile("aapcs64");
+    EXPECT_EQ(aapcs64.name, "aapcs64");
+    EXPECT_EQ(aapcs64.int_regs, 8u);
+    EXPECT_EQ(aapcs64.fp_regs, 8u);
+    EXPECT_FALSE(aapcs64.shared_slots);
+    EXPECT_EQ(aapcs64.max_sret_bytes, 16u);
+
+    TraceqlConfig auto_cfg;
+    ASSERT_EQ(auto_cfg.target_abis.size(), 1u);
+    EXPECT_EQ(auto_cfg.target_abis[0], "auto");
+
+    const auto linux_abis = auto_cfg.resolveTargetAbis("x86_64-unknown-linux-gnu");
+    ASSERT_EQ(linux_abis.size(), 1u);
+    EXPECT_EQ(linux_abis[0].name, "sysv-amd64");
+
+    const auto win_abis = auto_cfg.resolveTargetAbis("x86_64-pc-windows-msvc");
+    ASSERT_EQ(win_abis.size(), 1u);
+    EXPECT_EQ(win_abis[0].name, "win64");
+
+    const auto arm_abis = auto_cfg.resolveTargetAbis("aarch64-apple-darwin");
+    ASSERT_EQ(arm_abis.size(), 1u);
+    EXPECT_EQ(arm_abis[0].name, "aapcs64");
+
+    // Deduplication preserves first-seen order when "auto" matches an explicit entry.
+    auto_cfg.target_abis = {"auto", "sysv-amd64", "win64", "aapcs64", "win64"};
+    const auto dedup = auto_cfg.resolveTargetAbis("x86_64-unknown-linux-gnu");
+    ASSERT_EQ(dedup.size(), 3u);
+    EXPECT_EQ(dedup[0].name, "sysv-amd64");
+    EXPECT_EQ(dedup[1].name, "win64");
+    EXPECT_EQ(dedup[2].name, "aapcs64");
+}
+
+TEST(TraceqlConfigTest, GpuProfilesAndPlatformPairs) {
+    using namespace traceql;
+    const GpuProfile adreno = TraceqlConfig::getGpuProfile("adreno");
+    EXPECT_EQ(adreno.name, "adreno");
+    EXPECT_EQ(adreno.vendor, "qualcomm");
+    EXPECT_TRUE(adreno.tbdr);
+    EXPECT_EQ(adreno.subgroup_size, 64u);
+    EXPECT_EQ(adreno.cbuffer_align_bytes, 256u);
+    EXPECT_TRUE(adreno.prefers_fp16);
+    EXPECT_EQ(adreno.compression, "ubwc");
+
+    const GpuProfile mali = TraceqlConfig::getGpuProfile("mali");
+    EXPECT_EQ(mali.name, "mali");
+    EXPECT_EQ(mali.vendor, "arm");
+    EXPECT_TRUE(mali.tbdr);
+    EXPECT_EQ(mali.subgroup_size, 16u);
+    EXPECT_EQ(mali.compression, "afbc");
+
+    const GpuProfile immortalis = TraceqlConfig::getGpuProfile("immortalis");
+    EXPECT_TRUE(immortalis.tbdr);
+    EXPECT_EQ(immortalis.compression, "afbc");
+
+    const GpuProfile apple = TraceqlConfig::getGpuProfile("apple-tbdr");
+    EXPECT_TRUE(apple.tbdr);
+    EXPECT_EQ(apple.vendor, "apple");
+
+    const GpuProfile rdna = TraceqlConfig::getGpuProfile("amd-rdna");
+    EXPECT_FALSE(rdna.tbdr);
+    EXPECT_EQ(rdna.compression, "dcc");
+
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("intel-xe").vendor, "intel");
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("nvidia").vendor, "nvidia");
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("vulkan").name, "vulkan");
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("metal").name, "metal");
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("d3d12").name, "d3d12");
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("bgfx").name, "bgfx");
+    EXPECT_EQ(TraceqlConfig::getGpuProfile("opengl").name, "opengl");
+
+    const PlatformPair sd = TraceqlConfig::getPlatformPair("snapdragon-adreno");
+    EXPECT_EQ(sd.cpu, "aapcs64");
+    EXPECT_EQ(sd.gpu, "adreno");
+    EXPECT_EQ(sd.memory_model, "uma");
+
+    const PlatformPair dm = TraceqlConfig::getPlatformPair("dimensity-mali");
+    EXPECT_EQ(dm.cpu, "aapcs64");
+    EXPECT_EQ(dm.gpu, "mali");
+    EXPECT_EQ(dm.memory_model, "uma");
+
+    const PlatformPair as = TraceqlConfig::getPlatformPair("apple-silicon");
+    EXPECT_EQ(as.cpu, "aapcs64");
+    EXPECT_EQ(as.gpu, "apple-tbdr");
+    EXPECT_EQ(as.memory_model, "uma");
+
+    const PlatformPair dw = TraceqlConfig::getPlatformPair("desktop-win64");
+    EXPECT_EQ(dw.cpu, "win64");
+    EXPECT_EQ(dw.memory_model, "discrete");
+
+    const PlatformPair dl = TraceqlConfig::getPlatformPair("desktop-linux-amd64");
+    EXPECT_EQ(dl.cpu, "sysv-amd64");
+    EXPECT_EQ(dl.memory_model, "discrete");
+}
+
+TEST(TraceqlConfigTest, LoadsTargetsThresholdsAndWerror) {
+    using namespace traceql;
+    const auto cfg_path = std::filesystem::temp_directory_path() / "traceql_targets_test.json";
+    {
+        std::ofstream out(cfg_path);
+        out << R"({
+            "version": 1,
+            "targets": {
+                "cpu": ["sysv-amd64", "win64", "aapcs64"],
+                "gpu": ["vulkan", "adreno", "mali"],
+                "domains": ["cpu", "gpu", "cpu-gpu"],
+                "pairs": [
+                    "snapdragon-adreno",
+                    { "name": "desktop-linux", "cpu": "sysv-amd64", "gpu": "vulkan", "memory": "discrete" }
+                ]
+            },
+            "warningsAsErrors": true,
+            "failOn": "WARN",
+            "errorRules": ["abi/*", "perf/hot-path-alloc"],
+            "thresholds": {
+                "maxByvalBytes": 32,
+                "max_stack_alloca_bytes": 2048,
+                "maxHotStackAllocaBytes": 128,
+                "maxSretBytes": 8,
+                "minPrefetchTripCount": 24,
+                "maxSwitchCases": 16,
+                "maxMemcpyInLoopBytes": 48,
+                "cacheLineBytes": 128,
+                "checkColdAbi": true
+            }
+        })";
+    }
+
+    TraceqlConfig cfg;
+    EXPECT_TRUE(cfg.loadFromFile(cfg_path));
+    std::error_code ec;
+    std::filesystem::remove(cfg_path, ec);
+
+    ASSERT_EQ(cfg.target_abis.size(), 3u);
+    ASSERT_EQ(cfg.target_gpus.size(), 3u);
+    EXPECT_EQ(cfg.gpu_backends.size(), 3u); // synced with legacy gpu_backends
+    ASSERT_EQ(cfg.enabled_domains.size(), 3u);
+    ASSERT_EQ(cfg.target_pairs.size(), 2u);
+    EXPECT_EQ(cfg.target_pairs[0].name, "snapdragon-adreno");
+    EXPECT_EQ(cfg.target_pairs[0].memory_model, "uma");
+    EXPECT_EQ(cfg.target_pairs[1].name, "desktop-linux");
+    EXPECT_EQ(cfg.target_pairs[1].memory_model, "discrete");
+
+    EXPECT_TRUE(cfg.warnings_as_errors);
+    EXPECT_EQ(cfg.fail_on, "warn");
+    ASSERT_EQ(cfg.error_rules.size(), 2u);
+
+    EXPECT_EQ(cfg.thresholds.max_byval_bytes, 32u);
+    EXPECT_EQ(cfg.thresholds.max_stack_alloca_bytes, 2048u);
+    EXPECT_EQ(cfg.thresholds.max_hot_stack_alloca_bytes, 128u);
+    EXPECT_EQ(cfg.thresholds.max_sret_bytes, 8u);
+    EXPECT_EQ(cfg.thresholds.min_prefetch_trip_count, 24u);
+    EXPECT_EQ(cfg.thresholds.max_switch_cases, 16u);
+    EXPECT_EQ(cfg.thresholds.max_memcpy_in_loop_bytes, 48u);
+    EXPECT_EQ(cfg.thresholds.cache_line_bytes, 128u);
+    EXPECT_TRUE(cfg.thresholds.check_cold_abi);
+}
+
+TEST(TraceqlConfigTest, IsTargetMatchAcrossDomains) {
+    using namespace traceql;
+    TraceqlConfig cfg;
+    cfg.target_abis = {"auto", "win64"};
+    cfg.target_gpus = {"vulkan", "adreno"};
+    cfg.target_pairs = {TraceqlConfig::getPlatformPair("snapdragon-adreno")};
+
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Cpu, "sysv-amd64", "x86_64-unknown-linux-gnu"));
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Cpu, "win64", "x86_64-unknown-linux-gnu"));
+    EXPECT_FALSE(cfg.isTargetMatch(TargetDomain::Cpu, "aapcs64", "x86_64-unknown-linux-gnu"));
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Cpu, "aapcs64,win64", "x86_64-unknown-linux-gnu"));
+
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Gpu, "adreno"));
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Gpu, "mali,vulkan"));
+    EXPECT_FALSE(cfg.isTargetMatch(TargetDomain::Gpu, "mali,immortalis"));
+
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::CpuGpu, "snapdragon-adreno"));
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::CpuGpu, "uma"));
+    EXPECT_FALSE(cfg.isTargetMatch(TargetDomain::CpuGpu, "discrete"));
+
+    cfg.enabled_domains = {"cpu"};
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Cpu, "win64"));
+    EXPECT_FALSE(cfg.isTargetMatch(TargetDomain::Gpu, "vulkan"));
+    EXPECT_FALSE(cfg.isTargetMatch(TargetDomain::CpuGpu, "uma"));
+    EXPECT_TRUE(cfg.isTargetMatch(TargetDomain::Any, "*"));
+}
+
+TEST(RuleRegistryTest, WildcardAndExactPrecedence) {
+    using namespace traceql;
+    TraceqlConfig cfg;
+    cfg.rule_severities = {
+        {"*", "info"},
+        {"abi/*", "off"},
+        {"abi/win64-sret-over-8b", "error"},
+        {"perf/*", "warn"}
+    };
+
+    RuleRegistry reg;
+    reg.mergeFromConfig(cfg);
+
+    EXPECT_FALSE(reg.isRuleEnabled("abi/sysv-int-arg-spill"));
+    EXPECT_EQ(reg.ruleSeverityOverride("abi/sysv-int-arg-spill"), "");
+
+    EXPECT_TRUE(reg.isRuleEnabled("abi/win64-sret-over-8b"));
+    EXPECT_EQ(reg.ruleSeverityOverride("abi/win64-sret-over-8b"), "error");
+
+    EXPECT_TRUE(reg.isRuleEnabled("perf/int-div-mod-in-loop"));
+    EXPECT_EQ(reg.ruleSeverityOverride("perf/int-div-mod-in-loop"), "warn");
+
+    EXPECT_EQ(reg.ruleSeverityOverride("cache/other"), "info");
+
+    reg.setRuleSeverity("perf/int-div-mod-in-loop", "off");
+    EXPECT_FALSE(reg.isRuleEnabled("perf/int-div-mod-in-loop"));
+    EXPECT_TRUE(reg.isRuleEnabled("perf/indirect-call-in-loop"));
+}
+
+TEST(RuleRegistryTest, DomainQualifiedOverrides) {
+    using namespace traceql;
+    TraceqlConfig cfg;
+    cfg.target_abis = {"sysv-amd64", "win64", "aapcs64"};
+    cfg.target_gpus = {"vulkan", "adreno", "mali"};
+    cfg.target_pairs = {TraceqlConfig::getPlatformPair("snapdragon-adreno")};
+    cfg.rule_severities = {
+        {"gpu/*", "off"},
+        {"gpu/adreno/*", "warn"},
+        {"cpu/abi/*", "off"},
+        {"cpu/win64/abi/win64-sret-over-8b", "error"}
+    };
+
+    RuleRegistry reg;
+    reg.mergeFromConfig(cfg);
+
+    EXPECT_FALSE(reg.isRuleActiveForTargets("mali/afbc-compression-break", TargetDomain::Gpu, "mali"));
+    EXPECT_TRUE(reg.isRuleActiveForTargets("adreno/ubwc-compression-break", TargetDomain::Gpu, "adreno"));
+    EXPECT_FALSE(reg.isRuleActiveForTargets("abi/sysv-int-arg-spill", TargetDomain::Cpu, "sysv-amd64"));
+    EXPECT_TRUE(reg.isRuleActiveForTargets("abi/win64-sret-over-8b", TargetDomain::Cpu, "win64"));
+    EXPECT_TRUE(reg.isRuleActiveForTargets("uma/redundant-staging-copy", TargetDomain::CpuGpu, "snapdragon-adreno"));
+    EXPECT_FALSE(reg.isRuleActiveForTargets("gpu/per-draw-staging-upload", TargetDomain::CpuGpu, "discrete-pcie"));
+}
+
+TEST(RuleRegistryTest, WerrorAndFailOnBehavior) {
+    using namespace traceql;
+    RuleRegistry reg;
+    reg.setFailOn("error");
+
+    EXPECT_EQ(reg.effectiveSeverity("perf/foo", "warn"), "warn");
+    EXPECT_FALSE(reg.shouldFailBuild("warn"));
+    EXPECT_TRUE(reg.shouldFailBuild("error"));
+
+    reg.addErrorRule("abi/*");
+    EXPECT_TRUE(reg.isRuleWarningAsError("abi/win64-shared-slot-spill"));
+    EXPECT_FALSE(reg.isRuleWarningAsError("perf/foo"));
+    EXPECT_EQ(reg.effectiveSeverity("abi/win64-shared-slot-spill", "warn"), "error");
+    EXPECT_EQ(reg.effectiveSeverity("abi/win64-shared-slot-spill", "Medium"), "error");
+    EXPECT_EQ(reg.effectiveSeverity("abi/win64-shared-slot-spill", "info"), "info");
+    EXPECT_TRUE(reg.shouldFailBuild(reg.effectiveSeverity("abi/win64-shared-slot-spill", "warn")));
+
+    reg.setWarningsAsErrors(true);
+    EXPECT_EQ(reg.effectiveSeverity("perf/foo", "warning"), "error");
+    EXPECT_EQ(reg.effectiveSeverity("perf/foo", "info"), "info");
+
+    reg.setRuleSeverity("perf/foo", "off");
+    EXPECT_EQ(reg.effectiveSeverity("perf/foo", "warn"), "off");
+    EXPECT_FALSE(reg.shouldFailBuild("off"));
+
+    reg.setFailOn("warn");
+    EXPECT_TRUE(reg.shouldFailBuild("warn"));
+    EXPECT_FALSE(reg.shouldFailBuild("info"));
+
+    reg.setFailOn("off");
+    EXPECT_FALSE(reg.shouldFailBuild("error"));
+
+    reg.setTargetAbis({"win64"});
+    ASSERT_EQ(reg.config().target_abis.size(), 1u);
+    EXPECT_EQ(reg.config().target_abis[0], "win64");
+}
+
+TEST(TraceqlConfigTest, CustomRuleDomainAndTargetParsing) {
+    using namespace traceql;
+    const auto cfg_path = std::filesystem::temp_directory_path() / "traceql_custom_domain_test.json";
+    {
+        std::ofstream out(cfg_path);
+        out << R"({
+            "customRules": [
+                {
+                    "id": "adreno/custom-ubwc",
+                    "domain": "gpu",
+                    "target": ["adreno", "mali"],
+                    "match": ["vkCreateImage"]
+                },
+                {
+                    "id": "soc/custom-uma",
+                    "domain": "cpu-gpu",
+                    "target": "uma",
+                    "match": ["vkMapMemory"]
+                }
+            ]
+        })";
+    }
+
+    TraceqlConfig cfg;
+    EXPECT_TRUE(cfg.loadFromFile(cfg_path));
+    std::error_code ec;
+    std::filesystem::remove(cfg_path, ec);
+
+    ASSERT_EQ(cfg.custom_rules.size(), 2u);
+    EXPECT_EQ(cfg.custom_rules[0].domain, TargetDomain::Gpu);
+    EXPECT_EQ(cfg.custom_rules[0].target, "adreno,mali");
+    EXPECT_EQ(cfg.custom_rules[1].domain, TargetDomain::CpuGpu);
+    EXPECT_EQ(cfg.custom_rules[1].target, "uma");
+
+    RuleRegistry reg;
+    reg.mergeFromConfig(cfg);
+    bool saw_adreno = false;
+    bool saw_uma = false;
+    for (const IrPatternRule &r : reg.rules()) {
+        if (r.id == "adreno/custom-ubwc") {
+            saw_adreno = (r.domain == TargetDomain::Gpu && r.target == "adreno,mali");
+        } else if (r.id == "soc/custom-uma") {
+            saw_uma = (r.domain == TargetDomain::CpuGpu && r.target == "uma");
+        }
+    }
+    EXPECT_TRUE(saw_adreno);
+    EXPECT_TRUE(saw_uma);
+}
+
+namespace {
+
+    bool hasPerfRule(const std::vector<traceql::PerfFinding> &findings, std::string_view rule_id) {
+        for (const auto &f : findings) {
+            if (f.rule_id == rule_id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void pushSpvInsn(std::vector<uint32_t> &words, uint16_t opcode,
+                     std::initializer_list<uint32_t> operands = {}) {
+        const uint32_t word_count = static_cast<uint32_t>(1 + operands.size());
+        words.push_back((word_count << 16) | opcode);
+        for (const uint32_t op : operands) {
+            words.push_back(op);
+        }
+    }
+
+    std::vector<uint8_t> buildSyntheticFragmentSpirv() {
+        std::vector<uint32_t> w;
+        // SPIR-V header: magic, version 1.3, generator 0, bound 64, schema 0
+        w.push_back(0x07230203u);
+        w.push_back(0x00010300u);
+        w.push_back(0u);
+        w.push_back(64u);
+        w.push_back(0u);
+
+        // OpCapability Shader (17, 1)
+        pushSpvInsn(w, 17, {1});
+        // OpEntryPoint Fragment(4) %main(1) "main"
+        pushSpvInsn(w, 15, {4, 1, 0x6E69616Du});
+        // OpTypeVoid %2
+        pushSpvInsn(w, 19, {2});
+        // OpTypeFunction %3 %2
+        pushSpvInsn(w, 33, {3, 2});
+        // OpTypeFloat %4 32
+        pushSpvInsn(w, 22, {4, 32});
+        // OpTypeInt %5 32 0
+        pushSpvInsn(w, 21, {5, 32, 0});
+        // OpConstant %5 %6 = 16
+        pushSpvInsn(w, 43, {5, 6, 16});
+        // OpTypeArray %7 %4 %6 (float[16])
+        pushSpvInsn(w, 28, {7, 4, 6});
+        // OpTypePointer %8 Function(7) %7
+        pushSpvInsn(w, 32, {8, 7, 7});
+        // OpConstant %4 %9 = 1.0f
+        pushSpvInsn(w, 43, {4, 9, 0x3F800000u});
+
+        // OpFunction %2 %1 None(0) %3
+        pushSpvInsn(w, 54, {2, 1, 0, 3});
+        // OpLabel %10
+        pushSpvInsn(w, 248, {10});
+        // OpVariable %8 %11 Function(7)  -> float[16] local array
+        pushSpvInsn(w, 59, {8, 11, 7});
+        // 8 FP32 ALU ops (OpFAdd = 129, OpFMul = 133) with no Float16 capability
+        for (uint32_t i = 0; i < 4; ++i) {
+            pushSpvInsn(w, 129, {4, 20 + i, 9, 9});
+            pushSpvInsn(w, 133, {4, 30 + i, 9, 9});
+        }
+        // OpKill (252)
+        pushSpvInsn(w, 252);
+        // OpFunctionEnd (56)
+        pushSpvInsn(w, 56);
+
+        std::vector<uint8_t> bytes(w.size() * sizeof(uint32_t));
+        std::memcpy(bytes.data(), w.data(), bytes.size());
+        return bytes;
+    }
+
+} // namespace
+
+TEST(SuppressionIndexTest, InlineDirectivesWildcardsAndStringSafety) {
+    using namespace traceql;
+    SuppressionIndex idx;
+    const std::string_view src =
+        "// traceql-ignore-file: perf/file-wide\n"
+        "int a = 0; // traceql-ignore: abi/*, perf/same-line -- intentional\n"
+        "// traceql-ignore-next-line: cache/false-sharing-risk\n"
+        "int b = 0;\n"
+        "const char *s = \"// traceql-ignore: perf/not-suppressed\";\n"
+        "int c = 0; /* traceql-ignore: gpu/state-churn */\n";
+
+    idx.parseContent("engine/demo.cpp", src);
+    EXPECT_EQ(idx.suppressedFileCount(), 1u);
+
+    // File-wide suppression
+    EXPECT_TRUE(idx.isSuppressed("engine/demo.cpp", 1, "perf/file-wide"));
+    EXPECT_TRUE(idx.isSuppressed("engine/demo.cpp", 99, "perf/file-wide"));
+    EXPECT_TRUE(idx.isSuppressed("./engine/demo.cpp", 5, "perf/file-wide"));
+
+    // Same-line + wildcard
+    EXPECT_TRUE(idx.isSuppressed("engine/demo.cpp", 2, "abi/win64-sret-over-8b"));
+    EXPECT_TRUE(idx.isSuppressed("engine/demo.cpp", 2, "perf/same-line"));
+    EXPECT_FALSE(idx.isSuppressed("engine/demo.cpp", 3, "perf/same-line"));
+
+    // Next-line
+    EXPECT_TRUE(idx.isSuppressed("engine/demo.cpp", 4, "cache/false-sharing-risk"));
+    EXPECT_FALSE(idx.isSuppressed("engine/demo.cpp", 3, "cache/false-sharing-risk"));
+
+    // Comment inside string literal must be ignored
+    EXPECT_FALSE(idx.isSuppressed("engine/demo.cpp", 5, "perf/not-suppressed"));
+
+    // Block comment
+    EXPECT_TRUE(idx.isSuppressed("engine/demo.cpp", 6, "gpu/state-churn"));
+    EXPECT_FALSE(idx.isSuppressed("engine/demo.cpp", 6, "gpu/sync-stall"));
+}
+
+#if !defined(TRACEQL_HAS_GPU_ANALYZER) || TRACEQL_HAS_GPU_ANALYZER
+TEST(ShaderAnalyzerTest, SpirvFragmentDiscardFp32AndLocalArray) {
+    using namespace traceql;
+    RuleRegistry rules;
+    const std::vector<uint8_t> spv = buildSyntheticFragmentSpirv();
+
+    EXPECT_EQ(ShaderAnalyzer::detectFormat("test.spv", spv), ShaderFormat::Spirv);
+    const ShaderAnalysisResult res = ShaderAnalyzer::analyzeBuffer(spv, ShaderFormat::Spirv, "frag.spv", rules);
+
+    EXPECT_EQ(res.stats.format, ShaderFormat::Spirv);
+    EXPECT_TRUE(res.stats.uses_discard);
+    EXPECT_GE(res.stats.fp32_ops, 8u);
+    EXPECT_TRUE(hasPerfRule(res.findings, "mali/early-zs-discard-break"));
+    EXPECT_TRUE(hasPerfRule(res.findings, "adreno/fp32-alu-pressure"));
+    EXPECT_TRUE(hasPerfRule(res.findings, "adreno/shader-wave-occupancy-risk"));
+}
+
+TEST(ShaderAnalyzerTest, GlslCommentsIgnoredAndDiscardDetected) {
+    using namespace traceql;
+    RuleRegistry rules;
+
+    const std::string comment_only =
+        "#version 450\n"
+        "// discard; inside line comment\n"
+        "/* discard; inside block comment */\n"
+        "void main() { gl_FragColor = vec4(1.0); }\n";
+    const std::vector<uint8_t> comment_bytes(comment_only.begin(), comment_only.end());
+    const ShaderAnalysisResult clean =
+        ShaderAnalyzer::analyzeBuffer(comment_bytes, ShaderFormat::Glsl, "clean.frag", rules);
+    EXPECT_FALSE(clean.stats.uses_discard);
+    EXPECT_FALSE(hasPerfRule(clean.findings, "mali/early-zs-discard-break"));
+
+    const std::string with_discard =
+        "#version 450\n"
+        "void main() {\n"
+        "    if (gl_FragCoord.x < 0.0) discard;\n"
+        "    gl_FragColor = vec4(1.0);\n"
+        "}\n";
+    const std::vector<uint8_t> discard_bytes(with_discard.begin(), with_discard.end());
+    const ShaderAnalysisResult flagged =
+        ShaderAnalyzer::analyzeBuffer(discard_bytes, ShaderFormat::Glsl, "cutout.frag", rules);
+    EXPECT_TRUE(flagged.stats.uses_discard);
+    EXPECT_TRUE(hasPerfRule(flagged.findings, "mali/early-zs-discard-break"));
+}
+
+TEST(ShaderAnalyzerTest, MetalSimdgroupAndBgfxWrappedSpirv) {
+    using namespace traceql;
+    RuleRegistry rules;
+
+    const std::string msl =
+        "#include <metal_stdlib>\n"
+        "using namespace metal;\n"
+        "kernel void reduce(device float* buf [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
+        "    float v = simd_sum(buf[tid]);\n"
+        "    if ((tid % 32) == 0) buf[tid] = v;\n"
+        "}\n";
+    const std::vector<uint8_t> msl_bytes(msl.begin(), msl.end());
+    const ShaderAnalysisResult msl_res =
+        ShaderAnalyzer::analyzeBuffer(msl_bytes, ShaderFormat::Metal, "reduce.metal", rules);
+    EXPECT_TRUE(hasPerfRule(msl_res.findings, "metal/simdgroup-assumption"));
+
+    // Minimal bgfx compiled fragment shader container ("FSH\x0B") wrapping SPIR-V payload.
+    const std::vector<uint8_t> spv = buildSyntheticFragmentSpirv();
+    std::vector<uint8_t> bgfx = {'F', 'S', 'H', 0x0B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    bgfx.insert(bgfx.end(), spv.begin(), spv.end());
+    EXPECT_EQ(ShaderAnalyzer::detectFormat("fs_test.bin", bgfx), ShaderFormat::BgfxBinary);
+    const ShaderAnalysisResult bgfx_res =
+        ShaderAnalyzer::analyzeBuffer(bgfx, ShaderFormat::BgfxBinary, "fs_test.bin", rules);
+    EXPECT_TRUE(bgfx_res.stats.uses_discard);
+    EXPECT_TRUE(hasPerfRule(bgfx_res.findings, "mali/early-zs-discard-break"));
+}
+#endif
+
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+TEST(CodegenAnalyzerTest, X86JccBoundaryWin64SpillAndVzeroupper) {
+    using namespace traceql;
+    RuleRegistry rules;
+    rules.setTargetAbis({"sysv-amd64", "win64", "x86-microarch"});
+
+    const std::string disasm =
+        "0000000000001000 <hotAvxFunc>:\n"
+        "    1000: c5 f8 29 74 24 20            vmovaps %xmm6, 0x20(%rsp)\n"
+        "    1006: c5 fc 58 c1                  vaddps %ymm1, %ymm0, %ymm0\n"
+        "    101e: 74 04                        je 0x1024\n"
+        "    1024: c3                           retq\n";
+
+    const CodegenAnalysisResult res =
+        CodegenAnalyzer::analyzeDisassembly(disasm, "libreflet.so", rules, {}, 4096);
+    ASSERT_EQ(res.functions.size(), 1u);
+    EXPECT_EQ(res.functions[0].name, "hotAvxFunc");
+    EXPECT_GE(res.functions[0].jcc_boundary_hits, 1u);
+    EXPECT_GE(res.functions[0].xmm_callee_spills, 1u);
+    EXPECT_TRUE(res.functions[0].uses_ymm_zmm);
+    EXPECT_FALSE(res.functions[0].has_vzeroupper);
+
+    EXPECT_TRUE(hasPerfRule(res.findings, "x86/jcc-32b-boundary"));
+    EXPECT_TRUE(hasPerfRule(res.findings, "abi/win64-xmm-callee-save-spill-asm"));
+    EXPECT_TRUE(hasPerfRule(res.findings, "x86/vzeroupper-missing-asm"));
+}
+
+TEST(CodegenAnalyzerTest, Arm64LlscAndIcacheBloatThreshold) {
+    using namespace traceql;
+    RuleRegistry rules;
+    rules.setTargetAbis({"aapcs64", "arm64-microarch"});
+
+    const std::string arm_disasm =
+        "0000000000002000 <atomicInc>:\n"
+        "    2000: 885ffc08    ldaxr w8, [x0]\n"
+        "    2004: 11000508    add   w8, w8, #1\n"
+        "    2008: 8809fc08    stlxr w9, w8, [x0]\n"
+        "    200c: 35ffffa9    cbnz  w9, 0x2000\n"
+        "    2010: d65f03c0    ret\n";
+
+    // Use a tiny max_icache_bytes threshold (8) so cache/icache-bloat-asm fires too.
+    const CodegenAnalysisResult res =
+        CodegenAnalyzer::analyzeDisassembly(arm_disasm, "libreflet_arm64.so", rules, {}, 8);
+    ASSERT_EQ(res.functions.size(), 1u);
+    EXPECT_GE(res.functions[0].llsc_ops, 2u);
+    EXPECT_TRUE(hasPerfRule(res.findings, "arm64/llsc-atomic-asm"));
+    EXPECT_TRUE(hasPerfRule(res.findings, "cache/icache-bloat-asm"));
+}
+#endif
+
+TEST(PerfAnalyzerProfileTest, LoadsPerfReportAndProfDataAndRanksFindings) {
+    using namespace traceql;
+
+    const std::string_view perf_txt =
+        "# Samples: 10K of event 'cycles'\n"
+        "  24.50%   2450  app  app  [.] Frame::draw\n"
+        "   3.10%    310  app  app  [.] coldHelper\n";
+    const auto perf_hotspots = PerfAnalyzer::loadPerfReportText(perf_txt);
+    ASSERT_EQ(perf_hotspots.size(), 2u);
+    EXPECT_EQ(perf_hotspots[0].function_name, "Frame::draw");
+    EXPECT_GT(perf_hotspots[0].total_ns, perf_hotspots[1].total_ns);
+
+    const std::string_view prof_txt =
+        "computeHot\n"
+        "# Func Hash:\n"
+        "12345\n"
+        "# Num Counters:\n"
+        "2\n"
+        "# Counter Values:\n"
+        "50000\n"
+        "1200\n";
+    const auto prof_hotspots = PerfAnalyzer::loadProfDataText(prof_txt);
+    ASSERT_EQ(prof_hotspots.size(), 1u);
+    EXPECT_EQ(prof_hotspots[0].function_name, "computeHot");
+    EXPECT_EQ(prof_hotspots[0].calls, 50000u);
+
+    ProgramReport report;
+    PerfFinding f_cold;
+    f_cold.rule_id = "perf/test-cold";
+    f_cold.function_or_type = "unusedFn";
+    f_cold.impact_score = 40;
+    PerfFinding f_hot;
+    f_hot.rule_id = "perf/test-hot";
+    f_hot.function_or_type = "Frame::draw";
+    f_hot.impact_score = 35;
+    report.perf_findings = {f_cold, f_hot};
+
+    PerfAnalyzer::applyRuntimeHotspots(report, perf_hotspots);
+    ASSERT_EQ(report.perf_findings.size(), 2u);
+    EXPECT_EQ(report.perf_findings[0].function_or_type, "Frame::draw");
+    EXPECT_EQ(report.perf_findings[0].impact_score, 50u);
 }

@@ -3,10 +3,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <map>
 #include <sstream>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 namespace traceql {
 
@@ -320,6 +324,162 @@ namespace traceql {
         return out;
     }
 
+    std::vector<RuntimeHotspot> PerfAnalyzer::loadPerfReportText(std::string_view text) {
+        std::vector<RuntimeHotspot> out;
+        std::string_view rem = text;
+        while (!rem.empty()) {
+            const size_t nl = rem.find('\n');
+            std::string_view line = (nl == std::string_view::npos) ? rem : rem.substr(0, nl);
+            rem = (nl == std::string_view::npos) ? std::string_view{} : rem.substr(nl + 1);
+            // Skip leading whitespace and comment lines
+            while (!line.empty() && (line.front() == ' ' || line.front() == '\t' || line.front() == '\r')) {
+                line.remove_prefix(1);
+            }
+            if (line.empty() || line.front() == '#') {
+                continue;
+            }
+            // Match `perf report --stdio`: e.g. `18.42%    1234  app  app  [.] myHotFunc`
+            const size_t pct = line.find('%');
+            if (pct == std::string_view::npos || pct == 0 || pct > 10) {
+                continue;
+            }
+            double percent = 0.0;
+            try {
+                percent = std::stod(std::string(line.substr(0, pct)));
+            } catch (...) {
+                continue;
+            }
+            if (percent <= 0.0 || percent > 100.0) {
+                continue;
+            }
+            // Extract symbol after `[.]`, `[k]`, `[g]`, etc.
+            size_t sym_pos = line.find("] ");
+            if (sym_pos == std::string_view::npos) {
+                continue;
+            }
+            std::string_view sym = line.substr(sym_pos + 2);
+            while (!sym.empty() && (sym.front() == ' ' || sym.front() == '\t')) {
+                sym.remove_prefix(1);
+            }
+            while (!sym.empty() && (sym.back() == ' ' || sym.back() == '\t' || sym.back() == '\r')) {
+                sym.remove_suffix(1);
+            }
+            if (sym.empty() || sym == "0x0") {
+                continue;
+            }
+            RuntimeHotspot h;
+            h.function_name.assign(sym);
+            // Encode percentage in total_ns scaled so boostHotspotFindings triggers for >= 0.5% share.
+            h.calls = std::max<uint64_t>(1, static_cast<uint64_t>(std::llround(percent * 100.0)));
+            h.total_ns = static_cast<uint64_t>(std::llround(percent * 1'000'000.0));
+            h.max_ns = h.total_ns;
+            out.push_back(std::move(h));
+        }
+        std::sort(out.begin(), out.end(), [](const RuntimeHotspot &a, const RuntimeHotspot &b) {
+            return a.total_ns > b.total_ns;
+        });
+        return out;
+    }
+
+    std::vector<RuntimeHotspot> PerfAnalyzer::loadProfDataText(std::string_view text) {
+        std::vector<RuntimeHotspot> out;
+        // Parse `llvm-profdata show --text` style entries:
+        //   func_name
+        //   # Func Hash:
+        //   ...
+        //   # Num Counters:
+        //   ...
+        //   # Counter Values:
+        //   123456
+        std::string current_fn;
+        bool expect_counter = false;
+        std::string_view rem = text;
+        while (!rem.empty()) {
+            const size_t nl = rem.find('\n');
+            std::string_view line = (nl == std::string_view::npos) ? rem : rem.substr(0, nl);
+            rem = (nl == std::string_view::npos) ? std::string_view{} : rem.substr(nl + 1);
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+                line.remove_suffix(1);
+            }
+            if (line.empty()) {
+                current_fn.clear();
+                expect_counter = false;
+                continue;
+            }
+            if (line.front() == '#') {
+                if (line.find("Counter Values") != std::string_view::npos) {
+                    expect_counter = true;
+                }
+                continue;
+            }
+            if (expect_counter && !current_fn.empty()) {
+                try {
+                    const uint64_t count = std::stoull(std::string(line));
+                    if (count > 0) {
+                        RuntimeHotspot h;
+                        h.function_name = current_fn;
+                        h.calls = count;
+                        h.total_ns = count * 1000ULL;
+                        h.max_ns = h.total_ns;
+                        out.push_back(std::move(h));
+                    }
+                } catch (...) {
+                }
+                expect_counter = false;
+                current_fn.clear();
+                continue;
+            }
+            if (current_fn.empty() && line.front() != ' ' && line.front() != '\t' && line.front() != ':') {
+                current_fn.assign(line);
+            }
+        }
+        std::sort(out.begin(), out.end(), [](const RuntimeHotspot &a, const RuntimeHotspot &b) {
+            return a.total_ns > b.total_ns;
+        });
+        return out;
+    }
+
+    std::vector<RuntimeHotspot> PerfAnalyzer::loadAnyProfile(const std::string &path) {
+        if (path.ends_with(".json")) {
+            return loadRuntimeProfileJson(path);
+        }
+        if (path.ends_with(".data")) {
+            std::string cmd = "perf report --stdio -n --no-children -i '";
+            for (char c : path) {
+                if (c == '\'') {
+                    cmd += "'\\''";
+                } else {
+                    cmd.push_back(c);
+                }
+            }
+            cmd += "' 2>/dev/null";
+            std::string buf_str;
+            if (FILE *pipe = popen(cmd.c_str(), "r")) {
+                char buf[4096];
+                while (const size_t n = std::fread(buf, 1, sizeof(buf), pipe)) {
+                    buf_str.append(buf, n);
+                }
+                (void)pclose(pipe);
+            }
+            return loadPerfReportText(buf_str);
+        }
+        std::ifstream in(path, std::ios::binary);
+        if (!in.is_open()) {
+            return {};
+        }
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        const std::string content = ss.str();
+        if (content.find("\"zones\"") != std::string::npos) {
+            return loadRuntimeProfileJson(path);
+        }
+        if (content.find("# Func Hash:") != std::string::npos ||
+            content.find("# Counter Values:") != std::string::npos) {
+            return loadProfDataText(content);
+        }
+        return loadPerfReportText(content);
+    }
+
     void PerfAnalyzer::applyRuntimeHotspots(ProgramReport &report, const std::vector<RuntimeHotspot> &hotspots) {
         if (hotspots.empty()) {
             return;
@@ -498,55 +658,148 @@ namespace traceql {
         return report;
     }
 
+    namespace {
+
+        bool useAnsiColors() noexcept {
+            if (const char *no_color = std::getenv("NO_COLOR"); no_color != nullptr && no_color[0] != '\0') {
+                return false;
+            }
+#if defined(_WIN32)
+            return false;
+#else
+            return isatty(STDOUT_FILENO) != 0;
+#endif
+        }
+
+        std::string renderBar(uint32_t score, bool ansi, size_t width = 10) {
+            const uint32_t clamped = std::min<uint32_t>(100U, score);
+            const size_t filled =
+                static_cast<size_t>(std::lround((static_cast<double>(clamped) / 100.0) * static_cast<double>(width)));
+            std::string bar = "[";
+            if (ansi) {
+                bar += (clamped >= 85U) ? "\033[32m" : (clamped >= 60U ? "\033[33m" : "\033[31m");
+            }
+            for (size_t i = 0; i < width; ++i) {
+                bar += (i < filled) ? '#' : '.';
+            }
+            if (ansi) {
+                bar += "\033[0m";
+            }
+            bar += "]";
+            return bar;
+        }
+
+        std::string ruleDisableHint(std::string_view rule_id) {
+            const size_t slash = rule_id.find('/');
+            if (slash == std::string_view::npos) {
+                return std::string("-Wno-") + std::string(rule_id);
+            }
+            return std::string("-Wno-") + std::string(rule_id.substr(0, slash + 1)) + "*";
+        }
+
+        void writeRailBarRow(std::ostringstream &out, std::string_view branch, std::string_view label, uint32_t score,
+                             bool ansi, std::string_view status, std::string_view extra = {}) {
+            out << branch << " " << std::left << std::setw(9) << label << " " << std::right << std::setw(3) << score
+                << "% " << renderBar(score, ansi) << "  " << std::left << std::setw(7) << status;
+            if (!extra.empty()) {
+                out << " " << extra;
+            }
+            out << "\n";
+        }
+
+    } // namespace
+
     std::string PerfAnalyzer::toTerminalReport(const ProgramReport &report, size_t top_n) {
+        const bool ansi = useAnsiColors();
+        const char *c_bold = ansi ? "\033[1m" : "";
+        const char *c_dim = ansi ? "\033[2m" : "";
+        const char *c_reset = ansi ? "\033[0m" : "";
+        const char *c_red = ansi ? "\033[31m" : "";
+        const char *c_yellow = ansi ? "\033[33m" : "";
+        const char *c_cyan = ansi ? "\033[36m" : "";
+
+        size_t actionable = 0;
+        size_t advisory = 0;
+        for (const auto &f : report.perf_findings) {
+            if (f.severity == PerfSeverity::Critical || f.severity == PerfSeverity::High ||
+                f.severity == PerfSeverity::Medium) {
+                ++actionable;
+            } else {
+                ++advisory;
+            }
+        }
+
         std::ostringstream out;
-        out << "\n======================================================================\n";
-        out << "  TraceQL Program Analysis Report: " << report.project_name << "\n";
-        out << "======================================================================\n";
-        out << "  Overall Score: " << report.overall_score << "/100  (Grade: " << report.grade << ")\n";
-        out << "  Scope: " << report.total_tus << " TUs | " << report.total_functions << " functions | "
-            << report.total_structs << " structs | " << report.total_calls << " calls\n";
-        out << "  Auto-Trace Coverage (hot/loop functions): " << std::fixed << std::setprecision(1)
-            << report.trace_coverage_pct << "% (" << report.traced_functions << "/" << report.total_functions
-            << " traced)\n";
-        out << "----------------------------------------------------------------------\n";
-        out << "  Sub-Scores:\n";
-        out << "    Cache & L1/L3 Locality : " << std::setw(3) << report.sub_scores.cache_locality << " / 100\n";
-        out << "    Branch Predictability  : " << std::setw(3) << report.sub_scores.branch_predictability << " / 100\n";
-        out << "    Hot-Path Alloc Safety  : " << std::setw(3) << report.sub_scores.hot_path_alloc_safety << " / 100\n";
-        out << "    Behavioral & Taint Risk: " << std::setw(3) << report.sub_scores.behavioral_security << " / 100\n";
-        out << "    Concurrency & Locks    : " << std::setw(3) << report.sub_scores.concurrency_locks << " / 100\n";
-        out << "    Trace Coverage         : " << std::setw(3) << report.sub_scores.trace_coverage << " / 100\n";
-        out << "----------------------------------------------------------------------\n";
-        out << "  Findings: " << report.perf_findings.size() << " hardware/perf, "
-            << report.behavior_findings.size() << " behavioral/security\n";
+        out << "\n" << c_dim << "┌" << c_reset << " " << c_bold << "traceql " << report.project_name << c_reset;
+        if (report.total_tus > 0 || report.total_functions > 0) {
+            out << "  " << c_dim << "(" << report.total_tus << " TUs, " << report.total_functions << " funcs, "
+                << report.total_structs << " structs)" << c_reset;
+        }
+        out << "\n";
+
+        if (report.total_tus > 0 || report.total_functions > 0) {
+            writeRailBarRow(out, "├─", "cache", report.sub_scores.cache_locality, ansi,
+                            report.sub_scores.cache_locality >= 85 ? "ok" : "warn");
+            writeRailBarRow(out, "├─", "branch", report.sub_scores.branch_predictability, ansi,
+                            report.sub_scores.branch_predictability >= 85 ? "ok" : "warn");
+            writeRailBarRow(out, "├─", "alloc", report.sub_scores.hot_path_alloc_safety, ansi,
+                            report.sub_scores.hot_path_alloc_safety >= 85 ? "ok" : "warn");
+            writeRailBarRow(out, "├─", "locks", report.sub_scores.concurrency_locks, ansi,
+                            report.sub_scores.concurrency_locks >= 85 ? "ok" : "warn");
+            writeRailBarRow(out, "├─", "security", report.sub_scores.behavioral_security, ansi,
+                            report.sub_scores.behavioral_security >= 85 ? "ok" : "warn");
+            std::ostringstream cov_extra;
+            cov_extra << std::fixed << std::setprecision(0) << report.trace_coverage_pct << "% traced";
+            writeRailBarRow(out, "├─", "coverage", report.sub_scores.trace_coverage, ansi,
+                            report.sub_scores.trace_coverage >= 85 ? "ok" : "warn", cov_extra.str());
+        }
 
         const size_t perf_limit = std::min(top_n, report.perf_findings.size());
         if (perf_limit > 0) {
-            out << "\n  Top Hardware / Cache / Branch / Trace Findings:\n";
             for (size_t i = 0; i < perf_limit; ++i) {
                 const auto &f = report.perf_findings[i];
-                out << "   " << (i + 1) << ". [" << perfSeverityName(f.severity) << "][" << f.rule_id << "] "
-                    << f.title << " (" << f.function_or_type << ")\n";
+                const char *sev_color =
+                    (f.severity == PerfSeverity::Critical || f.severity == PerfSeverity::High)
+                        ? c_red
+                        : (f.severity == PerfSeverity::Medium ? c_yellow : c_cyan);
+                out << "│   " << sev_color << "! [" << perfSeverityName(f.severity) << "]" << c_reset << " " << c_bold
+                    << f.rule_id << c_reset;
                 if (!f.file.empty()) {
-                    out << "      at " << f.file << ":" << f.line << "\n";
+                    out << "  " << c_dim << f.file << ":" << f.line << c_reset;
                 }
+                out << "\n";
                 if (!f.detail.empty()) {
-                    out << "      " << f.detail << "\n";
+                    out << "│     " << f.detail << "\n";
+                }
+                if (!f.recommendation.empty()) {
+                    out << "│     " << c_dim << "fix: " << f.recommendation << "  (" << ruleDisableHint(f.rule_id)
+                        << ")" << c_reset << "\n";
                 }
             }
         }
 
         const size_t beh_limit = std::min<size_t>(5, report.behavior_findings.size());
         if (beh_limit > 0) {
-            out << "\n  Top Behavioral / Security Findings:\n";
             for (size_t i = 0; i < beh_limit; ++i) {
                 const auto &b = report.behavior_findings[i];
-                out << "   " << (i + 1) << ". [" << b.severity << "][" << b.rule_id << "] " << b.title
-                    << " (risk=" << b.risk_score << ", caller=" << b.caller << ")\n";
+                out << "│   " << c_red << "! [" << b.severity << "]" << c_reset << " " << c_bold << b.rule_id << c_reset
+                    << "  " << b.title << " " << c_dim << "(risk=" << b.risk_score << ", caller=" << b.caller << ")"
+                    << c_reset << "\n";
             }
         }
-        out << "======================================================================\n";
+
+        std::ostringstream total_extra;
+        if (report.perf_findings.empty() && report.behavior_findings.empty()) {
+            total_extra << "clean";
+        } else {
+            total_extra << actionable << " actionable, " << advisory << " advisory";
+            if (!report.behavior_findings.empty()) {
+                total_extra << ", " << report.behavior_findings.size() << " security";
+            }
+        }
+        const char *done_status = (actionable == 0 && report.behavior_findings.empty()) ? "ok" : "warn";
+        writeRailBarRow(out, "└─", "done", report.overall_score, ansi, done_status, total_extra.str());
+        out << "\n";
         return out.str();
     }
 

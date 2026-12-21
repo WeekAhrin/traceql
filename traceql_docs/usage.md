@@ -89,6 +89,66 @@ Supported v1 schema fields:
 - `rules` (`object`): per-rule overrides keyed by SARIF kebab-case rule ID (e.g. `perf/hot-path-alloc`, `gpu/state-churn`, `security/*`).
 - `customRules` (`object[]`): declarative custom rules merged into `RuleRegistry` (`id`, `kind`, `severity`, `category`, `summary`, `message_template`, `require_loop`, `require_hot_or_loop`, `raw_exact`, `demangled_substrings`, `exclude_substrings`).
 
+## CMake / Ninja Build-Time & CTest Integration (`TraceQL.cmake`)
+
+Generate a starter config with `./build/traceql --init` (scans your repo for CPU targets, multi-backend GPUs, and shader directories without assuming a `shaders/` folder; refuses to overwrite unless `--force` is passed), then attach TraceQL directly to any target:
+
+```cmake
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/third_party/traceql/cmake")
+include(TraceQL)
+
+traceql_attach(my_app
+  SHADERS "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+  CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/.traceql.json"
+  BASELINE "${CMAKE_CURRENT_SOURCE_DIR}/.traceql/baseline.json"
+  REPORT "${CMAKE_BINARY_DIR}/traceql/my_app.json"
+  ENABLE_IR           # Incremental per-TU TraceQLIR.so pass (Clang)
+  ENABLE_AST          # Incremental per-TU TraceQL.so plugin (Clang)
+  POST_BUILD          # Runs --analyze-binary immediately after linking
+  PROFILE_RUN         # Runs & profiles executable after linking
+  PROFILE_MODE auto   # auto | trace | perf | none
+  PROFILE_ARGS "--bench"
+  PROFILE_TIMEOUT 15  # SIGTERM -> SIGKILL guard for GUI/daemon targets
+  CTEST               # Registers TraceQL.<target>.{Binary,Shaders} in CTest
+  # VERBOSE           # Show expanded findings & hotspot timing table instead of --compact
+)
+```
+
+Global toggles: `-DTRACEQL_AUTO_ANALYZE=ON/OFF`, `-DTRACEQL_WERROR=ON/OFF`, `-DTRACEQL_CPU_ONLY=ON/OFF`, `-DTRACEQL_GPU_ONLY=ON/OFF`, `-DTRACEQL_FAIL_ON=off|error|warn|info`, `-DTRACEQL_BUILD_DIR=<dir>`.
+
+### GoogleTest Pipeline Integration (`traceql_gtest.h` + `traceql_attach_gtest`)
+
+Profile existing GoogleTest suites automatically without running a separate app:
+
+```cpp
+#include "traceql_runtime/traceql_gtest.h"
+TRACEQL_GTEST_AUTO_REGISTER(); // works with GTest::gtest_main (or call traceql::installGTestListener() in main)
+```
+
+```cmake
+traceql_attach_gtest(my_unit_tests
+  CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/.traceql.json"
+  FILTER "*Hot*:*Bench*"   # optional --gtest_filter
+  # VERBOSE                # show full ├─ hotspots timing table
+)
+```
+
+Every test is automatically bracketed as a `Suite.Test` zone (`__traceql_zone_enter`/`exit`), and `TraceQL.<target>.GTestProfile` runs in CTest with no artificial timeout (GoogleTest finishes naturally). Optional per-test latency guard: `TRACEQL_GTEST_BUDGET_MS(5.0);`.
+
+### New CLI Policy, Shader, Binary & Profiling Flags
+
+- `--init [dir]` / `--force` — generate a project-agnostic `.traceql.json` (`targets.{cpu,gpu,pairs}`, `ignore`, `thresholds`, `scoring`).
+- `--compact` — concise **Rail / Timeline** summary (`┌ traceql <name>`, `├─ <step>`, `└─ done`) with ASCII `[######....]` bars (default in `TraceQL.cmake`; omit for expanded finding cards and the `├─ hotspots` timing table).
+- `--cpu-only` / `--gpu-only` — restrict analysis to CPU or GPU/CPU–GPU domains (suppresses irrelevant rows).
+- `--target-abi <csv>` — `auto`, `sysv-amd64`, `win64`, `aapcs64`, `x86-microarch`, `arm64-microarch`, `arm64-sve`.
+- `-Werror`, `-Werror=<rule|prefix>`, `-Wno-<rule|prefix>`, `--fail-on=<off|error|warn|info>` — compiler-style policy gates (exit code `2`).
+- `--baseline=<path.json>` / `--write-baseline=<path.json>` — diff-only `-Werror` failing only on new findings.
+- `--analyze-shaders <file|dir>` — SPIR-V, GLSL, HLSL, Metal/MSL, WGSL, bgfx `.sc`/`.bin` (skips `*.def.sc`; uses optional `SPIRV-Reflect`, `SPIRV-Cross`, `spirv-val`, `malioc`, `rga`).
+- `--analyze-binary <file>` — post-codegen analysis via `llvm-objdump`/`objdump` (optional `llvm-mca`, `Zydis`, `Capstone`).
+- `--run-and-profile <bin>` / `--profile-args "<args>"` / `--profile-mode <auto|trace|perf|none>` / `--profile-timeout <sec>` — execute and rank findings by real `TRACEQL_DUMP_JSON` or `perf record` hotspots.
+- `--runtime-profile` / `--perf-profile <path>` — accepts `TRACEQL_DUMP_JSON`, `perf.data`, `perf report --stdio`, or `llvm-profdata show --text`.
+- Inline suppressions in C++ and shader files: `// traceql-ignore: <rule|prefix>`, `// traceql-ignore-next-line: <rule|prefix>`, `// traceql-ignore-file: <rule|prefix>`.
+
 ## Post-Link Optimization (`--bolt`) & Auto-Fix Patches (`--emit-patch`)
 
 ```bash

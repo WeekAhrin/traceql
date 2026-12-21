@@ -1,0 +1,53 @@
+# Reusable GitHub Actions template for TraceQL (SARIF + baseline -Werror).
+# Copy this file to your repository's `.github/workflows/traceql.yml` and adjust paths.
+name: TraceQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure TraceQL (optional GPU deps off by default for CPU-only projects)
+        run: |
+          cmake -S third_party/traceql -B build-traceql -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DTRACEQL_ENABLE_GPU=ON \
+            -DTRACEQL_ENABLE_CODEGEN=ON
+          cmake --build build-traceql -j$(nproc) --target traceql TraceQLIR TraceQL
+
+      - name: Configure & build project with TraceQL
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DTRACEQL_BUILD_DIR="${PWD}/build-traceql"
+          cmake --build build -j$(nproc)
+
+      - name: Run TraceQL (baseline diff-only -Werror + SARIF report)
+        run: |
+          BASELINE_ARG=""
+          if [ -f .traceql/baseline.json ]; then
+            BASELINE_ARG="--baseline=.traceql/baseline.json"
+          fi
+          ./build-traceql/traceql \
+            --config .traceql.json \
+            --compile-commands build/compile_commands.json \
+            --with-ir \
+            ${BASELINE_ARG} \
+            -Werror --fail-on=error \
+            --emit-report=traceql-report.sarif
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: traceql-report.sarif

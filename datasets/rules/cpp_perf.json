@@ -35,8 +35,18 @@
   ],
   "systemDemangledPrefixes": [
     "std::",
+    "void std::",
+    "bool std::",
+    "int std::",
     "__gnu_cxx::",
-    "__traceql_"
+    "__traceql_",
+    "nlohmann::",
+    "YAML::",
+    "testing::",
+    "__cxx_",
+    "_GLOBAL__",
+    "(anonymous namespace)::dumpGlobalZoneStats",
+    "(anonymous namespace)::ThreadGpuPassStats"
   ],
   "traceZoneMarkers": [
     "tracy",

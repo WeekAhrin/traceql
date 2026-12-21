@@ -5,6 +5,7 @@
 #include "traceql_analysis/taint_tracker.h"
 #include "traceql_patterns/call_pattern.h"
 #include "traceql_base/header_classifier.h"
+#include "traceql_base/rule_registry.h"
 #include "traceql_base/traceql_config.h"
 
 #include <cstddef>
@@ -152,6 +153,7 @@ namespace traceql {
         bool VisitCXXThrowExpr(clang::CXXThrowExpr *TE);
         bool VisitCXXTypeidExpr(clang::CXXTypeidExpr *TE);
         bool VisitCXXConstructExpr(clang::CXXConstructExpr *CE);
+        bool VisitStringLiteral(clang::StringLiteral *SL);
 
         [[nodiscard]] const std::vector<ExtractedCallTelemetry> &extracted_telemetry() const noexcept {
             return extracted_telemetry_;
@@ -255,6 +257,7 @@ namespace traceql {
         TargetPlatform platform_{TargetPlatform::Auto};
         CallPatternCollector *collector_{nullptr};
         TraceqlConfig config_;
+        RuleRegistry rules_;
         std::string current_caller_;
         unsigned loop_depth_{0};
         bool current_fn_has_xor_loop_{false};

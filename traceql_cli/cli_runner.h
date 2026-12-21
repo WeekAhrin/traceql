@@ -45,6 +45,28 @@ namespace traceql {
         std::string bolt_binary;
         std::string bolt_out;
         std::string bolt_args;
+        bool werror = false;
+        bool werror_explicit = false;
+        std::vector<std::string> error_rules;
+        std::vector<std::string> disabled_rules;
+        std::vector<std::string> target_abis;
+        bool target_abis_explicit = false;
+        std::string fail_on;
+        bool fail_on_explicit = false;
+        std::string baseline_path;
+        std::string write_baseline_path;
+        std::string analyze_shaders_path;
+        std::string analyze_binary_path;
+        bool cpu_only = false;
+        bool gpu_only = false;
+        bool init_mode = false;
+        std::string init_dir = ".";
+        bool force = false;
+        std::string run_and_profile_binary;
+        std::string profile_args;
+        std::string profile_mode = "auto";
+        uint32_t profile_timeout_sec = 0;
+        bool compact = false;
     };
 
     /// @brief Prints CLI usage information to `stderr`.

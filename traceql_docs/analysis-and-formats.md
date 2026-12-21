@@ -20,11 +20,15 @@ The AST consumer inspects call expressions, function pointers, string/byte liter
 Running `TraceQLIR.so` at `-O2` inspects code after constant propagation, dead-code elimination, and target lowering, automatically discovering `.traceql.json` (or using `-mllvm -traceql-config=<path>`):
 
 - **Security & obfuscation** (`security/*`): recovers constant-folded stack strings and printable global payloads, resolves indirect callees across casts/`select`/`phi`/aliases/global tables, and classifies inline assembly and high-entropy global initializers.
-- **Performance, cache, branch, concurrency & GPU rules** (SARIF kebab-case IDs):
-  - `perf/hot-path-alloc`, `perf/associative-lookup-in-loop`, `perf/missing-simd-vectorization`, `perf/aos-layout-in-loop`: hot-path allocations (extensible via `instrumentation.hotAllocApis`), associative lookups in loops, missing SIMD vectorization, and AoS layouts in loops.
-  - `cache/l1-strided-access`, `cache/pointer-chasing`, `cache/prefetch-opportunity`, `cache/struct-padding`, `cache/icache-bloat`: L1/L3 cache locality, pointer-chasing, prefetch opportunities, struct padding, and instruction-cache bloat.
+- **Performance, cache, ABI, branch, concurrency & GPU rules** (SARIF kebab-case IDs):
+  - `perf/hot-path-alloc`, `perf/associative-lookup-in-loop`, `perf/missing-simd-vectorization`, `perf/aos-layout-in-loop`, `perf/int-div-mod-in-loop`, `perf/indirect-call-in-loop`, `perf/loop-invariant-load-alias`, `perf/fp-libcall-in-loop`, `perf/fp-denormal-hazard`, `perf/non-const-static-local`, `perf/eh-landingpad-in-hot`: hot-path allocations (extensible via `instrumentation.hotAllocApis`), associative lookups, missing SIMD vectorization, AoS layouts, integer div/mod, indirect calls, unhoisted loop-invariant loads, FP libcalls, denormal hazards, magic-static guards, and EH landingpads.
+  - `abi/arg-register-spill`, `abi/large-sret-in-loop`, `abi/dynamic-alloca`, `abi/callee-stack-frame-large`, `abi/non-trivial-byval-pass` (AST): multi-ABI register-spill checks (`sysv-amd64`: 6 int / 8 FP, `win64`: 4 shared slots / `sret` > 8 B, `aapcs64`: 8 int / 8 FP, accounting for hidden `this` and `sret`), dynamic allocas, large stack frames, and non-trivial by-value parameters.
+  - `cache/l1-strided-access`, `cache/pointer-chasing`, `cache/prefetch-opportunity`, `cache/missing-prefetch`, `cache/small-loop-prefetch-overhead`, `cache/memcpy-in-loop`, `cache/struct-padding`, `cache/false-sharing-risk` (AST), `cache/icache-bloat`: L1/L3 cache locality, pointer-chasing, prefetch opportunities (filtering delegate-only indirect-call tables and small loops below `thresholds.min_prefetch_trip_count`), `memcpy`/`memset` in loops, false sharing (using `thresholds.cache_line_bytes`), struct padding, and instruction-cache bloat.
+  - `perf/loop-invariant-divide`: integer/float division by a loop-invariant non-constant divisor inside an innermost loop (hoist `1/x`, multiply or shift).
+  - `perf/large-byval-param`: parameter larger than `thresholds.max_byval_bytes` (default 64 bytes) passed by value in a hot-named or looping function (pass by const reference/span).
+  - `perf/missing-noexcept-move` (AST), `perf/copy-in-range-for` (AST): missing `noexcept` on user move operations and unintended copies in range-based `for` loops.
   - `branch/unpredictable-hot`, `branch/mispredict-loop`: unpredictable hot branches and loop branch-mispredict hotspots.
-  - `concurrency/lock-in-hot-loop`, `concurrency/missing-unlock`: mutex/lock contention in hot loops and missing unlocks.
+  - `concurrency/lock-in-hot-loop`, `concurrency/missing-unlock`, `concurrency/seq-cst-in-loop`, `concurrency/atomic-rmw-in-loop`: mutex/lock contention, missing unlocks, `seq_cst` ordering, and atomic RMW/`cmpxchg` in inner loops.
   - `gpu/state-churn`, `gpu/sync-stall`, `gpu/shader-submit`, `gpu/unbatched-draw-loop`: multi-backend GPU (`vulkan`, `d3d11`, `d3d12`, `metal`, `opengl`, `bgfx`) state churn, sync/stall points, shader/draw/dispatch submissions, and unbatched draw loops (extensible via `gpu.{backends,stateChurnApis,syncStallApis,shaderSubmitApis}`).
   - `trace/missing-hot-zone`: untraced hot/looping functions lacking profiler markers (`instrumentation.zoneMarkers`).
 - **Automatic instrumentation**: `-traceql-auto-trace` instruments untraced hot/looping functions; `-traceql-auto-gpu` brackets GPU draw/dispatch/submit calls with `__traceql_gpu_shader_enter` / `__traceql_gpu_shader_exit`.
@@ -42,9 +46,11 @@ Running `TraceQLIR.so` at `-O2` inspects code after constant propagation, dead-c
 
 `RuleRegistry` merges built-in rules with the hierarchical `.traceql.json` v1 configuration (`version: 1`):
 
-- Filters analysis scope via `ignore.{paths,symbols}` and tunes thresholds/hotspots via `analysis.{minScore,riskThreshold,entropyThreshold,hotFunctions}`.
+- Filters analysis scope via `ignore.{paths,symbols}` and tunes thresholds/hotspots via `analysis.{minScore,riskThreshold,entropyThreshold,hotFunctions,targetAbis}`.
+- Tunes numeric limits via `thresholds` (`max_byval_bytes`, `max_stack_alloca_bytes`, `max_hot_stack_alloca_bytes`, `max_sret_bytes`, `min_prefetch_trip_count`, `max_switch_cases`, `max_memcpy_in_loop_bytes`, `cache_line_bytes`, `check_cold_abi`).
+- Controls build-failing policy via `warningsAsErrors`, `failOn` (`"off"`, `"error"`, `"warn"`, `"info"`), and `errorRules` (exact IDs or prefix wildcards like `"abi/*"`). CLI overrides: `-Werror`, `-Werror=<rule|prefix>`, `-Wno-<rule|prefix>`, `--target-abi=<csv>`, `--fail-on=<level>` (exit code `2` on policy failure).
 - Controls instrumentation and extends built-in API lists via `instrumentation.{autoTrace,autoGpu,zoneMarkers,hotAllocApis}` and `gpu.{backends,stateChurnApis,syncStallApis,shaderSubmitApis}`.
-- Configures per-rule overrides in `rules` (keyed by rule ID) and registers declarative custom rules from `customRules` (`id`, `kind`, `severity`, `category`, `summary`, `message_template`, `require_loop`, `require_hot_or_loop`, `raw_exact`, `demangled_substrings`, `exclude_substrings`).
+- Configures per-rule overrides in `rules` (keyed by rule ID or wildcard like `"abi/*"`, `"cache/*"`, `"*"`) and registers declarative custom rules from `customRules` (`id`, `kind`, `severity`, `category`, `summary`, `message_template`, `require_loop`, `require_hot_or_loop`, `raw_exact`, `demangled_substrings`, `exclude_substrings`).
 
 ### 5. Runtime & GPU/shader telemetry (`TraceQLRuntime`)
 

@@ -147,6 +147,9 @@ namespace traceql {
     class PerfAnalyzer {
       public:
         [[nodiscard]] static std::vector<RuntimeHotspot> loadRuntimeProfileJson(const std::string &path);
+        [[nodiscard]] static std::vector<RuntimeHotspot> loadPerfReportText(std::string_view text);
+        [[nodiscard]] static std::vector<RuntimeHotspot> loadProfDataText(std::string_view text);
+        [[nodiscard]] static std::vector<RuntimeHotspot> loadAnyProfile(const std::string &path);
 
         static void applyRuntimeHotspots(ProgramReport &report, const std::vector<RuntimeHotspot> &hotspots);
 

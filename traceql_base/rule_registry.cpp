@@ -29,6 +29,70 @@ namespace traceql {
             return out;
         }
 
+        bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (std::tolower(static_cast<unsigned char>(a[i])) !=
+                    std::tolower(static_cast<unsigned char>(b[i]))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        int severityRank(std::string_view sev) noexcept {
+            if (equalsIgnoreCaseAscii(sev, "error") || equalsIgnoreCaseAscii(sev, "critical") ||
+                equalsIgnoreCaseAscii(sev, "high") || equalsIgnoreCaseAscii(sev, "fatal")) {
+                return 3;
+            }
+            if (equalsIgnoreCaseAscii(sev, "warn") || equalsIgnoreCaseAscii(sev, "warning") ||
+                equalsIgnoreCaseAscii(sev, "medium")) {
+                return 2;
+            }
+            if (equalsIgnoreCaseAscii(sev, "info") || equalsIgnoreCaseAscii(sev, "note") ||
+                equalsIgnoreCaseAscii(sev, "low")) {
+                return 1;
+            }
+            return 0;
+        }
+
+        bool matchWildcardPattern(std::string_view pattern, std::string_view rule_id) noexcept {
+            if (pattern.empty()) {
+                return false;
+            }
+            if (pattern == rule_id) {
+                return true;
+            }
+            if (pattern.back() == '*') {
+                const std::string_view prefix = pattern.substr(0, pattern.size() - 1);
+                return rule_id.starts_with(prefix);
+            }
+            return false;
+        }
+
+        const std::string *findRuleSeverityMatch(const std::unordered_map<std::string, std::string> &map,
+                                                 std::string_view rule_id) noexcept {
+            const std::string *best_wildcard = nullptr;
+            size_t best_prefix_len = 0;
+            bool has_wildcard = false;
+            for (const auto &[pattern, severity] : map) {
+                if (pattern == rule_id) {
+                    return &severity;
+                }
+                if (!pattern.empty() && pattern.back() == '*') {
+                    const std::string_view prefix(pattern.data(), pattern.size() - 1);
+                    if (rule_id.starts_with(prefix) && (!has_wildcard || prefix.size() > best_prefix_len)) {
+                        best_wildcard = &severity;
+                        best_prefix_len = prefix.size();
+                        has_wildcard = true;
+                    }
+                }
+            }
+            return best_wildcard;
+        }
+
         bool containsBackend(const std::vector<std::string> &backends, std::string_view target) noexcept {
             const std::string target_lower = toLowerAscii(target);
             for (const std::string &b : backends) {
@@ -253,6 +317,8 @@ namespace traceql {
             appendStringArray(doc, "systemDemangledPrefixes", system_demangled_prefixes_);
             appendStringArray(doc, "traceZoneMarkers", trace_zone_markers_);
             appendStringArray(doc, "framePresentApis", frame_present_apis_);
+            appendStringArray(doc, "shaderSdfTokens", shader_sdf_tokens_, true);
+            appendStringArray(doc, "shader_sdf_tokens", shader_sdf_tokens_, true);
 
             if (doc.contains("rules") && doc["rules"].is_array()) {
                 for (const auto &item : doc["rules"]) {
@@ -277,6 +343,12 @@ namespace traceql {
                     appendStringArray(item, "excludeSubstrings", rule.exclude_substrings);
                     appendStringArray(item, "exclude_substrings", rule.exclude_substrings);
                     rule.backend = readStringOr(item, "backend", nullptr, "*");
+                    if (item.contains("domain") && item["domain"].is_string()) {
+                        rule.domain = TraceqlConfig::parseDomain(item["domain"].get<std::string>());
+                    } else if (rule.backend != "*" || rule.category == "Gpu") {
+                        rule.domain = TargetDomain::Gpu;
+                    }
+                    rule.target = readStringOr(item, "target", nullptr, rule.backend.empty() ? "*" : rule.backend);
                     if (!rule.id.empty()) {
                         rules_.push_back(std::move(rule));
                     }
@@ -326,6 +398,11 @@ namespace traceql {
     }
 
     void RuleRegistry::mergeFromConfig(const TraceqlConfig &cfg) {
+        config_ = cfg;
+        warnings_as_errors_ = cfg.warnings_as_errors;
+        fail_on_ = cfg.fail_on.empty() ? std::string("error") : toLowerAscii(cfg.fail_on);
+        error_rules_ = cfg.error_rules;
+
         if (!cfg.rules_dir.empty()) {
             const std::filesystem::path custom_dir = discoverRulesDirectory(cfg.rules_dir);
             if (!custom_dir.empty()) {
@@ -336,6 +413,7 @@ namespace traceql {
                 hot_function_names_.clear();
                 system_raw_prefixes_.clear();
                 system_demangled_prefixes_.clear();
+                shader_sdf_tokens_.clear();
                 (void)loadFromDirectory(custom_dir);
             }
         }
@@ -348,6 +426,11 @@ namespace traceql {
         for (const std::string &api : cfg.frame_present_apis) {
             if (!api.empty()) {
                 frame_present_apis_.push_back(api);
+            }
+        }
+        for (const std::string &tok : cfg.shader_sdf_tokens) {
+            if (!tok.empty()) {
+                shader_sdf_tokens_.push_back(toLowerAscii(tok));
             }
         }
         for (const std::string &hot_fn : cfg.hot_functions) {
@@ -386,6 +469,8 @@ namespace traceql {
             rule.demangled_substrings = cr.demangled_substrings;
             rule.exclude_substrings = cr.exclude_substrings;
             rule.backend = "*";
+            rule.domain = cr.domain;
+            rule.target = cr.target.empty() ? "*" : cr.target;
 
             rules_.erase(std::remove_if(rules_.begin(), rules_.end(),
                                         [&](const IrPatternRule &existing) { return existing.id == rule.id; }),
@@ -406,29 +491,163 @@ namespace traceql {
         }
     }
 
+    TargetDomain RuleRegistry::parseDomain(std::string_view s) noexcept {
+        return TraceqlConfig::parseDomain(s);
+    }
+
+    bool RuleRegistry::isRuleActiveForTargets(std::string_view rule_id, TargetDomain domain,
+                                              std::string_view target) const noexcept {
+        if (!isRuleEnabled(rule_id)) {
+            return false;
+        }
+        if (domain != TargetDomain::Any && !rule_severities_.empty()) {
+            const std::string_view dom = TraceqlConfig::domainName(domain);
+            const std::string *best_override = nullptr;
+            size_t best_score = 0;
+
+            auto consider = [&](const std::string &pattern, const std::string &severity) noexcept {
+                // Match "<domain>/<rule_id>" exact, "<domain>/<prefix>*", or "<domain>/<target>/<prefix>*"
+                if (pattern.size() <= dom.size() + 1) {
+                    return;
+                }
+                if (!pattern.starts_with(dom) || pattern[dom.size()] != '/') {
+                    return;
+                }
+                const std::string_view rest(pattern.data() + dom.size() + 1, pattern.size() - dom.size() - 1);
+                if (rest == rule_id) {
+                    best_override = &severity;
+                    best_score = pattern.size() + 10000;
+                    return;
+                }
+                if (!target.empty() && target != "*" && rest.size() > target.size() + 1 &&
+                    rest.starts_with(target) && rest[target.size()] == '/') {
+                    const std::string_view sub = rest.substr(target.size() + 1);
+                    if (sub == rule_id) {
+                        best_override = &severity;
+                        best_score = pattern.size() + 20000;
+                        return;
+                    }
+                    if (!sub.empty() && sub.back() == '*' &&
+                        rule_id.starts_with(sub.substr(0, sub.size() - 1))) {
+                        const size_t score = pattern.size() + 1000;
+                        if (score > best_score) {
+                            best_override = &severity;
+                            best_score = score;
+                        }
+                    }
+                    return;
+                }
+                if (!rest.empty() && rest.back() == '*' &&
+                    rule_id.starts_with(rest.substr(0, rest.size() - 1))) {
+                    const size_t score = pattern.size();
+                    if (score > best_score) {
+                        best_override = &severity;
+                        best_score = score;
+                    }
+                }
+            };
+
+            for (const auto &[pattern, severity] : rule_severities_) {
+                consider(pattern, severity);
+            }
+            if (best_override != nullptr && equalsIgnoreCaseAscii(*best_override, "off")) {
+                return false;
+            }
+        }
+        return config_.isTargetMatch(domain, target);
+    }
+
     bool RuleRegistry::isRuleEnabled(std::string_view rule_id) const noexcept {
         if (rule_severities_.empty()) {
             return true;
         }
-        const auto it = rule_severities_.find(std::string(rule_id));
-        if (it == rule_severities_.end()) {
+        const std::string *matched = findRuleSeverityMatch(rule_severities_, rule_id);
+        if (matched == nullptr) {
             return true;
         }
-        return toLowerAscii(it->second) != "off";
+        return !equalsIgnoreCaseAscii(*matched, "off");
     }
 
     std::string_view RuleRegistry::ruleSeverityOverride(std::string_view rule_id) const noexcept {
         if (rule_severities_.empty()) {
             return {};
         }
-        const auto it = rule_severities_.find(std::string(rule_id));
-        if (it == rule_severities_.end()) {
+        const std::string *matched = findRuleSeverityMatch(rule_severities_, rule_id);
+        if (matched == nullptr || equalsIgnoreCaseAscii(*matched, "off")) {
             return {};
         }
-        if (it->second == "off" || it->second == "OFF") {
-            return {};
+        return *matched;
+    }
+
+    bool RuleRegistry::isRuleWarningAsError(std::string_view rule_id) const noexcept {
+        if (warnings_as_errors_) {
+            return true;
         }
-        return it->second;
+        for (const std::string &pattern : error_rules_) {
+            if (matchWildcardPattern(pattern, rule_id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::string_view RuleRegistry::effectiveSeverity(std::string_view rule_id,
+                                                     std::string_view default_severity) const noexcept {
+        const std::string *matched = findRuleSeverityMatch(rule_severities_, rule_id);
+        if (matched != nullptr && equalsIgnoreCaseAscii(*matched, "off")) {
+            return "off";
+        }
+        const std::string_view base = (matched != nullptr) ? std::string_view(*matched) : default_severity;
+        if (severityRank(base) == 2 && isRuleWarningAsError(rule_id)) {
+            return "error";
+        }
+        return base;
+    }
+
+    bool RuleRegistry::shouldFailBuild(std::string_view effective_severity) const noexcept {
+        const int fail_rank = severityRank(fail_on_);
+        if (fail_rank <= 0) {
+            return false;
+        }
+        return severityRank(effective_severity) >= fail_rank;
+    }
+
+    void RuleRegistry::setRuleSeverity(std::string rule_id, std::string severity) {
+        std::string normalized = toLowerAscii(severity);
+        rule_severities_[rule_id] = normalized;
+        config_.rule_severities[std::move(rule_id)] = std::move(normalized);
+
+        rules_.erase(std::remove_if(rules_.begin(), rules_.end(),
+                                    [&](const IrPatternRule &rule) { return !isRuleEnabled(rule.id); }),
+                     rules_.end());
+        for (IrPatternRule &rule : rules_) {
+            const std::string_view sev = ruleSeverityOverride(rule.id);
+            if (!sev.empty()) {
+                rule.severity = std::string(sev);
+            }
+        }
+    }
+
+    void RuleRegistry::setWarningsAsErrors(bool enabled) {
+        warnings_as_errors_ = enabled;
+        config_.warnings_as_errors = enabled;
+    }
+
+    void RuleRegistry::setFailOn(std::string level) {
+        fail_on_ = level.empty() ? std::string("error") : toLowerAscii(level);
+        config_.fail_on = fail_on_;
+    }
+
+    void RuleRegistry::addErrorRule(std::string pattern) {
+        if (pattern.empty()) {
+            return;
+        }
+        error_rules_.push_back(pattern);
+        config_.error_rules.push_back(std::move(pattern));
+    }
+
+    void RuleRegistry::setTargetAbis(std::vector<std::string> abis) {
+        config_.target_abis = std::move(abis);
     }
 
     const IrPatternRule *RuleRegistry::matchCall(IrRuleKind kind, std::string_view raw_name,

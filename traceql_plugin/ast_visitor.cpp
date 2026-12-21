@@ -1573,6 +1573,220 @@ namespace traceql {
             return false;
         }
 
+        PerfSeverity perfSeverityFromString(std::string_view sev, PerfSeverity fallback) noexcept {
+            if (sev == "critical") {
+                return PerfSeverity::Critical;
+            }
+            if (sev == "high" || sev == "error" || sev == "fatal") {
+                return PerfSeverity::High;
+            }
+            if (sev == "medium" || sev == "warn" || sev == "warning") {
+                return PerfSeverity::Medium;
+            }
+            if (sev == "low" || sev == "info" || sev == "note") {
+                return PerfSeverity::Low;
+            }
+            return fallback;
+        }
+
+        bool isStdAtomicType(clang::QualType qt) {
+            const clang::QualType canon = qt.getCanonicalType().getNonReferenceType();
+            if (const auto *RD = canon->getAsCXXRecordDecl()) {
+                const std::string qname = RD->getQualifiedNameAsString();
+                if (qname == "std::atomic" || qname.rfind("std::atomic<", 0) == 0 ||
+                    qname == "std::__1::atomic" || qname.rfind("std::__1::atomic<", 0) == 0 ||
+                    qname.rfind("std::__atomic_base<", 0) == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool typeContainsStdAtomic(clang::QualType qt, unsigned depth = 0) {
+            if (qt.isNull() || depth > 3) {
+                return false;
+            }
+            if (isStdAtomicType(qt)) {
+                return true;
+            }
+            const clang::QualType canon = qt.getCanonicalType().getNonReferenceType();
+            const auto *RD = canon->getAsCXXRecordDecl();
+            if (!RD || !RD->isThisDeclarationADefinition() || RD->isDependentType()) {
+                return false;
+            }
+            for (const clang::FieldDecl *FD : RD->fields()) {
+                if (typeContainsStdAtomic(FD->getType(), depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        std::string toLowerCopy(std::string_view sv) {
+            std::string out;
+            out.reserve(sv.size());
+            for (char ch : sv) {
+                out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+            }
+            return out;
+        }
+
+        bool containsAnySubstring(std::string_view haystack, std::initializer_list<std::string_view> needles) {
+            for (std::string_view n : needles) {
+                if (haystack.find(n) != std::string_view::npos) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool containsWordInsensitive(std::string_view lower_haystack, std::string_view lower_word) {
+            size_t pos = 0;
+            while ((pos = lower_haystack.find(lower_word, pos)) != std::string_view::npos) {
+                const bool left_ok = (pos == 0) || isWordBoundaryChar(lower_haystack[pos - 1]);
+                const size_t end = pos + lower_word.size();
+                const bool right_ok = (end == lower_haystack.size()) || isWordBoundaryChar(lower_haystack[end]);
+                if (left_ok && right_ok) {
+                    return true;
+                }
+                pos = end;
+            }
+            return false;
+        }
+
+        uint64_t findLargeShaderArrayDecl(std::string_view text) {
+            size_t pos = 0;
+            while ((pos = text.find('[', pos)) != std::string_view::npos) {
+                // Skip C++/GLSL attributes like [[...]]
+                if (pos + 1 < text.size() && text[pos + 1] == '[') {
+                    pos += 2;
+                    continue;
+                }
+                size_t cur = pos + 1;
+                while (cur < text.size() && std::isspace(static_cast<unsigned char>(text[cur]))) {
+                    ++cur;
+                }
+                if (cur < text.size() && std::isdigit(static_cast<unsigned char>(text[cur]))) {
+                    uint64_t val = 0;
+                    while (cur < text.size() && std::isdigit(static_cast<unsigned char>(text[cur]))) {
+                        val = val * 10ULL + static_cast<uint64_t>(text[cur] - '0');
+                        if (val > 1000000ULL) {
+                            break;
+                        }
+                        ++cur;
+                    }
+                    while (cur < text.size() && std::isspace(static_cast<unsigned char>(text[cur]))) {
+                        ++cur;
+                    }
+                    if (cur < text.size() && text[cur] == ']' && val >= 16ULL) {
+                        // Look ahead for ';' or '=' to prefer declarations over indexing like arr[16]
+                        size_t after = cur + 1;
+                        while (after < text.size() && std::isspace(static_cast<unsigned char>(text[after]))) {
+                            ++after;
+                        }
+                        if (after < text.size() && (text[after] == ';' || text[after] == '=' || text[after] == '[')) {
+                            return val;
+                        }
+                    }
+                }
+                ++pos;
+            }
+            return 0;
+        }
+
+        bool hasHardcodedSubgroupOrLocalSize(std::string_view text, std::string &matched_out) {
+            auto check_token_value = [&](std::string_view token, std::string_view op) -> bool {
+                size_t pos = 0;
+                while ((pos = text.find(token, pos)) != std::string_view::npos) {
+                    size_t cur = pos + token.size();
+                    while (cur < text.size() && std::isspace(static_cast<unsigned char>(text[cur]))) {
+                        ++cur;
+                    }
+                    if (cur + op.size() <= text.size() && text.substr(cur, op.size()) == op) {
+                        cur += op.size();
+                        while (cur < text.size() && std::isspace(static_cast<unsigned char>(text[cur]))) {
+                            ++cur;
+                        }
+                        if (cur + 2 <= text.size()) {
+                            const std::string_view num = text.substr(cur, 2);
+                            const size_t after = cur + 2;
+                            const bool boundary = (after == text.size()) || isWordBoundaryChar(text[after]);
+                            if (boundary && (num == "32" || num == "64")) {
+                                matched_out = std::string(token) + " " + std::string(op) + " " + std::string(num);
+                                return true;
+                            }
+                        }
+                    }
+                    pos += token.size();
+                }
+                return false;
+            };
+            return check_token_value("gl_SubgroupSize", "==") || check_token_value("local_size_x", "=");
+        }
+
+        bool isTrivialStdWrapper(clang::QualType qt, const clang::ASTContext &ctx) {
+            const clang::QualType canon = qt.getCanonicalType().getNonReferenceType();
+            const auto *RD = canon->getAsCXXRecordDecl();
+            if (!RD) {
+                return false;
+            }
+            const std::string qname = RD->getQualifiedNameAsString();
+            auto starts_with = [&](std::string_view prefix) {
+                return qname.size() >= prefix.size() &&
+                       std::string_view(qname).substr(0, prefix.size()) == prefix;
+            };
+            if (starts_with("std::basic_string_view") || starts_with("std::__1::basic_string_view") ||
+                starts_with("std::span") || starts_with("std::__1::span")) {
+                return true;
+            }
+            if ((starts_with("std::optional") || starts_with("std::__1::optional")) &&
+                canon.isTriviallyCopyableType(ctx)) {
+                return true;
+            }
+            return false;
+        }
+
+        class MovedParamDetector : public clang::RecursiveASTVisitor<MovedParamDetector> {
+          public:
+            explicit MovedParamDetector(const clang::ParmVarDecl *param) : param_(param) {}
+
+            bool found() const noexcept { return found_; }
+
+            bool VisitCallExpr(clang::CallExpr *CE) {
+                if (found_ || !CE || CE->getNumArgs() != 1) {
+                    return !found_;
+                }
+                const clang::FunctionDecl *FD = CE->getDirectCallee();
+                if (!FD) {
+                    return true;
+                }
+                const std::string qname = FD->getQualifiedNameAsString();
+                if (qname == "std::move" || qname == "std::__1::move" || qname == "std::forward" ||
+                    qname == "std::__1::forward") {
+                    if (const auto *DRE = llvm::dyn_cast<clang::DeclRefExpr>(CE->getArg(0)->IgnoreParenImpCasts())) {
+                        if (DRE->getDecl() == param_) {
+                            found_ = true;
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+
+          private:
+            const clang::ParmVarDecl *param_{nullptr};
+            bool found_{false};
+        };
+
+        bool isParamMovedInBody(const clang::ParmVarDecl *PVD, clang::Stmt *body) {
+            if (!PVD || !body) {
+                return false;
+            }
+            MovedParamDetector detector(PVD);
+            detector.TraverseStmt(body);
+            return detector.found();
+        }
+
     } // namespace
 
     RuntimeDependencyVisitor::RuntimeDependencyVisitor(clang::CompilerInstance &ci, unsigned diag_id,
@@ -1580,6 +1794,7 @@ namespace traceql {
                                                        TraceqlConfig config)
         : ci_(ci), sm_(ci.getSourceManager()), diags_(ci.getDiagnostics()), diag_id_(diag_id), platform_(platform),
           collector_(collector), config_(std::move(config)), mangle_ctx_(ci.getASTContext().createMangleContext()) {
+        rules_.mergeFromConfig(config_);
     }
 
     bool RuntimeDependencyVisitor::isSystemOrExcludedLoc(clang::SourceLocation loc) const {
@@ -1964,6 +2179,61 @@ namespace traceql {
                         "Add ZoneScoped or enable -traceql-auto-trace for automatic zone instrumentation.";
                     perf_findings_.push_back(std::move(pf));
                 }
+                if (rules_.isRuleEnabled("abi/non-trivial-byval-pass") &&
+                    !llvm::isa<clang::CXXConstructorDecl>(FD) && !llvm::isa<clang::CXXDestructorDecl>(FD) &&
+                    FD->getOverloadedOperator() != clang::OO_Equal && !FD->isDeleted() && !FD->isDefaulted()) {
+                    const bool is_hot_or_loop = current_fn_perf_.is_hot_named || (current_fn_perf_.loop_depth > 0);
+                    const bool check_cold = rules_.config().thresholds.check_cold_abi;
+                    if (is_hot_or_loop || check_cold) {
+                        const PerfSeverity default_sev = is_hot_or_loop ? PerfSeverity::Medium : PerfSeverity::Low;
+                        const std::string_view default_sev_str = is_hot_or_loop ? "medium" : "low";
+                        const std::string_view eff_sev =
+                            rules_.effectiveSeverity("abi/non-trivial-byval-pass", default_sev_str);
+                        if (eff_sev != "off") {
+                            const clang::ASTContext &ctx = ci_.getASTContext();
+                            const uint64_t ptr_size =
+                                static_cast<uint64_t>(ctx.getTypeSizeInChars(ctx.VoidPtrTy).getQuantity());
+                            const uint64_t max_trivial_byval = 2ULL * ptr_size;
+                            for (const clang::ParmVarDecl *PVD : FD->parameters()) {
+                                if (!PVD || PVD->isInvalidDecl()) {
+                                    continue;
+                                }
+                                const clang::QualType ty = PVD->getType();
+                                if (ty.isNull() || ty->isDependentType() || ty->isIncompleteType() ||
+                                    ty->isReferenceType() || ty->isPointerType() || isTrivialStdWrapper(ty, ctx)) {
+                                    continue;
+                                }
+                                const uint64_t param_bytes =
+                                    static_cast<uint64_t>(ctx.getTypeSizeInChars(ty).getQuantity());
+                                const bool non_trivial = !ty.isTriviallyCopyableType(ctx);
+                                if (!non_trivial && param_bytes <= max_trivial_byval) {
+                                    continue;
+                                }
+                                if (isParamMovedInBody(PVD, FD->getBody())) {
+                                    continue;
+                                }
+                                PerfFinding pf;
+                                pf.category = PerfCategory::L1L3Locality;
+                                pf.severity = perfSeverityFromString(eff_sev, default_sev);
+                                pf.rule_id = "abi/non-trivial-byval-pass";
+                                pf.title = "Non-trivial or large parameter passed by value";
+                                pf.function_or_type = current_fn_perf_.name;
+                                unsigned col = 0;
+                                fillPresumedLocation(PVD->getLocation(), pf.file, pf.line, col);
+                                pf.column = col;
+                                pf.impact_score = is_hot_or_loop ? 55u : 25u;
+                                pf.detail = "Parameter '" + PVD->getNameAsString() + "' (" + ty.getAsString() +
+                                            ", " + std::to_string(param_bytes) + "B" +
+                                            (non_trivial ? ", non-trivially copyable" : "") + ") is passed by value" +
+                                            (is_hot_or_loop ? " in hot/looping function" : "");
+                                pf.recommendation =
+                                    "Pass by const reference ('const T&') or lightweight view (std::string_view / "
+                                    "std::span).";
+                                perf_findings_.push_back(std::move(pf));
+                            }
+                        }
+                    }
+                }
                 function_metrics_.push_back(std::move(current_fn_perf_));
             }
             current_fn_perf_ = std::move(prev_fn_perf);
@@ -2077,6 +2347,41 @@ namespace traceql {
             if (has_current_fn_perf_) {
                 current_fn_perf_.loop_depth = std::max<uint32_t>(current_fn_perf_.loop_depth, loop_depth_);
             }
+            if (!isSystemOrExcludedLoc(S->getBeginLoc()) && rules_.isRuleEnabled("perf/copy-in-range-for")) {
+                if (const clang::VarDecl *VD = S->getLoopVariable(); VD && !VD->isInvalidDecl()) {
+                    const clang::QualType ty = VD->getType();
+                    if (!ty.isNull() && !ty->isDependentType() && !ty->isIncompleteType() &&
+                        !ty->isReferenceType() && !ty->isPointerType()) {
+                        const clang::ASTContext &ctx = ci_.getASTContext();
+                        const uint64_t type_bytes =
+                            static_cast<uint64_t>(ctx.getTypeSizeInChars(ty).getQuantity());
+                        const bool non_trivial = !ty.isTriviallyCopyableType(ctx);
+                        if (non_trivial || type_bytes > 16ULL) {
+                            const std::string_view eff_sev =
+                                rules_.effectiveSeverity("perf/copy-in-range-for", "medium");
+                            if (eff_sev != "off") {
+                                PerfFinding pf;
+                                pf.category = PerfCategory::L1L3Locality;
+                                pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                                pf.rule_id = "perf/copy-in-range-for";
+                                pf.title = "Range-for loop copies element by value";
+                                pf.function_or_type = has_current_fn_perf_ ? current_fn_perf_.name : current_caller_;
+                                unsigned col = 0;
+                                fillPresumedLocation(VD->getLocation(), pf.file, pf.line, col);
+                                pf.column = col;
+                                pf.impact_score = non_trivial ? 60u : 45u;
+                                pf.detail = "Loop variable '" + VD->getNameAsString() + "' (" + ty.getAsString() +
+                                            ", " + std::to_string(type_bytes) + "B" +
+                                            (non_trivial ? ", non-trivially copyable" : "") +
+                                            ") is copied on each iteration.";
+                                pf.recommendation =
+                                    "Use 'const auto &' (or 'auto &' if mutating) to avoid per-iteration copies.";
+                                perf_findings_.push_back(std::move(pf));
+                            }
+                        }
+                    }
+                }
+            }
         }
         const bool ok = clang::RecursiveASTVisitor<RuntimeDependencyVisitor>::TraverseCXXForRangeStmt(S);
         if (in_user)
@@ -2128,11 +2433,13 @@ namespace traceql {
         const uint64_t size_bytes = static_cast<uint64_t>(layout.getSize().getQuantity());
         const uint64_t align_bytes = static_cast<uint64_t>(layout.getAlignment().getQuantity());
 
+        const uint64_t cache_line_bytes = std::max<uint64_t>(16ULL, rules_.config().thresholds.cache_line_bytes);
         struct FieldCacheInfo {
             std::string name;
             uint64_t offset_bytes = 0;
             bool is_atomic = false;
             bool is_mutable = false;
+            bool is_aligned_sep = false;
         };
         std::vector<FieldCacheInfo> cache_fields;
 
@@ -2162,28 +2469,28 @@ namespace traceql {
             }
             const uint64_t offset_bytes = static_cast<uint64_t>(layout.getFieldOffset(field_idx)) / 8ULL;
             const uint64_t decl_align = static_cast<uint64_t>(ctx.getDeclAlign(FD).getQuantity());
-            const bool is_cacheline_aligned = (decl_align >= 64ULL) || FD->hasAttr<clang::AlignedAttr>();
+            const bool has_cacheline_align = (decl_align >= cache_line_bytes);
+            const bool is_cacheline_aligned = has_cacheline_align || FD->hasAttr<clang::AlignedAttr>();
             if (is_cacheline_aligned) {
                 any_cacheline_aligned_field = true;
                 if (offset_bytes > prev_end_bytes) {
                     const uint64_t gap = offset_bytes - prev_end_bytes;
-                    intentional_align_padding += std::min<uint64_t>(gap, 63ULL);
+                    intentional_align_padding += std::min<uint64_t>(gap, cache_line_bytes - 1ULL);
                 }
             }
             prev_end_bytes = std::max(prev_end_bytes, offset_bytes + field_size);
-            const std::string type_str = FD->getType().getCanonicalType().getAsString();
-            const bool is_atomic =
-                (type_str.find("atomic") != std::string::npos) || (type_str.find("std::atomic") != std::string::npos);
+            const bool is_atomic = isStdAtomicType(FD->getType());
             const bool is_mutable = !FD->getType().isConstQualified();
             std::string field_name = FD->getNameAsString();
             if (field_name.empty()) {
                 field_name = "<unnamed_" + std::to_string(field_idx) + ">";
             }
-            cache_fields.push_back(FieldCacheInfo{std::move(field_name), offset_bytes, is_atomic, is_mutable});
+            cache_fields.push_back(
+                FieldCacheInfo{std::move(field_name), offset_bytes, is_atomic, is_mutable, has_cacheline_align});
         }
         if (any_cacheline_aligned_field && size_bytes > prev_end_bytes) {
             const uint64_t tail_gap = size_bytes - prev_end_bytes;
-            intentional_align_padding += std::min<uint64_t>(tail_gap, 63ULL);
+            intentional_align_padding += std::min<uint64_t>(tail_gap, cache_line_bytes - 1ULL);
         }
         const uint64_t raw_padding_bytes = (size_bytes > field_bytes_sum) ? (size_bytes - field_bytes_sum) : 0ULL;
         const uint64_t padding_bytes =
@@ -2259,39 +2566,227 @@ namespace traceql {
             perf_findings_.push_back(std::move(pf));
         }
 
-        bool emitted_false_sharing = false;
-        for (size_t i = 0; i < cache_fields.size() && !emitted_false_sharing; ++i) {
-            const FieldCacheInfo &a = cache_fields[i];
-            for (size_t j = i + 1; j < cache_fields.size(); ++j) {
-                const FieldCacheInfo &b = cache_fields[j];
-                if ((a.offset_bytes / 64ULL) != (b.offset_bytes / 64ULL)) {
+        if (rules_.isRuleEnabled("cache/false-sharing-risk")) {
+            bool emitted_false_sharing = false;
+            for (size_t i = 0; i < cache_fields.size() && !emitted_false_sharing; ++i) {
+                const FieldCacheInfo &a = cache_fields[i];
+                for (size_t j = i + 1; j < cache_fields.size(); ++j) {
+                    const FieldCacheInfo &b = cache_fields[j];
+                    if ((a.offset_bytes / cache_line_bytes) != (b.offset_bytes / cache_line_bytes)) {
+                        continue;
+                    }
+                    if (a.is_aligned_sep && b.is_aligned_sep) {
+                        continue;
+                    }
+                    const bool both_atomic = a.is_atomic && b.is_atomic;
+                    const bool atomic_and_mutable_non_atomic =
+                        (size_bytes >= 16) &&
+                        ((a.is_atomic && !b.is_atomic && b.is_mutable) ||
+                         (b.is_atomic && !a.is_atomic && a.is_mutable));
+                    if (both_atomic || atomic_and_mutable_non_atomic) {
+                        const PerfSeverity default_sev = both_atomic ? PerfSeverity::High : PerfSeverity::Medium;
+                        const std::string_view default_sev_str = both_atomic ? "high" : "medium";
+                        const std::string_view eff_sev =
+                            rules_.effectiveSeverity("cache/false-sharing-risk", default_sev_str);
+                        if (eff_sev != "off") {
+                            PerfFinding pf;
+                            pf.category = PerfCategory::CacheLineSplit;
+                            pf.severity = perfSeverityFromString(eff_sev, default_sev);
+                            pf.rule_id = "cache/false-sharing-risk";
+                            pf.title = "Potential false sharing on " + std::to_string(cache_line_bytes) +
+                                       "B cache line";
+                            pf.function_or_type = slm.name;
+                            pf.file = slm.file;
+                            pf.line = slm.line;
+                            pf.column = col;
+                            pf.impact_score = both_atomic ? 80u : 60u;
+                            pf.detail = "Fields '" + a.name + "' (offset " + std::to_string(a.offset_bytes) +
+                                        "B) and '" + b.name + "' (offset " + std::to_string(b.offset_bytes) +
+                                        "B) share " + std::to_string(cache_line_bytes) + "B cache line " +
+                                        std::to_string(a.offset_bytes / cache_line_bytes);
+                            pf.recommendation = "Separate contended fields with alignas(" +
+                                                std::to_string(cache_line_bytes) +
+                                                ") or std::hardware_destructive_interference_size.";
+                            perf_findings_.push_back(std::move(pf));
+                            emitted_false_sharing = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 1. cache/apple-silicon-false-sharing (cpu, aapcs64): 128B cache line separation.
+        if (rules_.isRuleActiveForTargets("cache/apple-silicon-false-sharing", TargetDomain::Cpu, "aapcs64")) {
+            bool emitted_apple_fs = false;
+            for (size_t i = 0; i < cache_fields.size() && !emitted_apple_fs; ++i) {
+                const FieldCacheInfo &a = cache_fields[i];
+                for (size_t j = i + 1; j < cache_fields.size(); ++j) {
+                    const FieldCacheInfo &b = cache_fields[j];
+                    const uint64_t dist =
+                        (a.offset_bytes >= b.offset_bytes) ? (a.offset_bytes - b.offset_bytes)
+                                                           : (b.offset_bytes - a.offset_bytes);
+                    if (dist >= 128ULL || (a.offset_bytes / 128ULL) != (b.offset_bytes / 128ULL)) {
+                        continue;
+                    }
+                    const bool both_atomic = a.is_atomic && b.is_atomic;
+                    const bool atomic_and_mutable =
+                        (size_bytes >= 16) &&
+                        ((a.is_atomic && !b.is_atomic && b.is_mutable) ||
+                         (b.is_atomic && !a.is_atomic && a.is_mutable));
+                    if (both_atomic || atomic_and_mutable) {
+                        const PerfSeverity default_sev = both_atomic ? PerfSeverity::High : PerfSeverity::Medium;
+                        const std::string_view default_sev_str = both_atomic ? "high" : "medium";
+                        const std::string_view eff_sev =
+                            rules_.effectiveSeverity("cache/apple-silicon-false-sharing", default_sev_str);
+                        if (eff_sev != "off") {
+                            PerfFinding pf;
+                            pf.category = PerfCategory::CacheLineSplit;
+                            pf.severity = perfSeverityFromString(eff_sev, default_sev);
+                            pf.rule_id = "cache/apple-silicon-false-sharing";
+                            pf.title = "Potential false sharing on 128B Apple Silicon cache line";
+                            pf.function_or_type = slm.name;
+                            pf.file = slm.file;
+                            pf.line = slm.line;
+                            pf.column = col;
+                            pf.impact_score = both_atomic ? 75u : 55u;
+                            pf.detail = "Fields '" + a.name + "' (offset " + std::to_string(a.offset_bytes) +
+                                        "B) and '" + b.name + "' (offset " + std::to_string(b.offset_bytes) +
+                                        "B) are only " + std::to_string(dist) +
+                                        "B apart (within 128B Apple Silicon cache line)";
+                            pf.recommendation =
+                                "Use alignas(128) (alignas(64) is insufficient on Apple Silicon) to separate "
+                                "contended fields.";
+                            perf_findings_.push_back(std::move(pf));
+                            emitted_apple_fs = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. concurrency/false-sharing-atomic-array (cpu, *): member arrays of atomics with stride < cache line.
+        if (rules_.isRuleActiveForTargets("concurrency/false-sharing-atomic-array", TargetDomain::Cpu, "*")) {
+            const std::string_view eff_sev =
+                rules_.effectiveSeverity("concurrency/false-sharing-atomic-array", "medium");
+            if (eff_sev != "off") {
+                for (const clang::FieldDecl *FD : D->fields()) {
+                    const auto *CAT = ctx.getAsConstantArrayType(FD->getType());
+                    if (!CAT || CAT->getSize().getZExtValue() < 2ULL) {
+                        continue;
+                    }
+                    const clang::QualType elem_ty = CAT->getElementType();
+                    if (elem_ty.isNull() || elem_ty->isDependentType() || elem_ty->isIncompleteType()) {
+                        continue;
+                    }
+                    if (!typeContainsStdAtomic(elem_ty)) {
+                        continue;
+                    }
+                    const uint64_t elem_size = static_cast<uint64_t>(ctx.getTypeSizeInChars(elem_ty).getQuantity());
+                    if (elem_size > 0 && elem_size < cache_line_bytes) {
+                        PerfFinding pf;
+                        pf.category = PerfCategory::CacheLineSplit;
+                        pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                        pf.rule_id = "concurrency/false-sharing-atomic-array";
+                        pf.title = "Atomic array element stride smaller than cache line";
+                        pf.function_or_type = slm.name + "::" + FD->getNameAsString();
+                        unsigned fcol = 0;
+                        fillPresumedLocation(FD->getLocation(), pf.file, pf.line, fcol);
+                        pf.column = fcol;
+                        pf.impact_score = 70u;
+                        pf.detail = "Field '" + FD->getNameAsString() + "' is an array of " +
+                                    std::to_string(CAT->getSize().getZExtValue()) + " atomic element(s) with stride " +
+                                    std::to_string(elem_size) + "B (< " + std::to_string(cache_line_bytes) + "B)";
+                        pf.recommendation = "Wrap each element in an alignas(" + std::to_string(cache_line_bytes) +
+                                            ") struct to avoid cross-thread false sharing.";
+                        perf_findings_.push_back(std::move(pf));
+                    }
+                }
+            }
+        }
+
+        const std::string lower_rec_name = toLowerCopy(D->getNameAsString());
+
+        // 3. gpu/ring-buffer-false-sharing (cpu-gpu, discrete-pcie,uma-igpu,apple-silicon).
+        if (rules_.isRuleActiveForTargets("gpu/ring-buffer-false-sharing", TargetDomain::CpuGpu,
+                                          "discrete-pcie,uma-igpu,apple-silicon") &&
+            containsAnySubstring(lower_rec_name, {"ring", "queue", "circular", "channel", "fifo"})) {
+            auto is_prod_name = [](std::string_view n) {
+                return containsAnySubstring(n, {"head", "write", "prod"});
+            };
+            auto is_cons_name = [](std::string_view n) {
+                return containsAnySubstring(n, {"tail", "read", "cons"});
+            };
+            bool emitted_ring_fs = false;
+            for (size_t i = 0; i < cache_fields.size() && !emitted_ring_fs; ++i) {
+                const FieldCacheInfo &a = cache_fields[i];
+                const std::string a_low = toLowerCopy(a.name);
+                const bool a_prod = is_prod_name(a_low);
+                const bool a_cons = is_cons_name(a_low);
+                if (!a_prod && !a_cons) {
                     continue;
                 }
-                const bool both_atomic = a.is_atomic && b.is_atomic;
-                const bool atomic_and_mutable_non_atomic =
-                    (size_bytes >= 16) &&
-                    ((a.is_atomic && !b.is_atomic && b.is_mutable) || (b.is_atomic && !a.is_atomic && a.is_mutable));
-                if (both_atomic || atomic_and_mutable_non_atomic) {
-                    PerfFinding pf;
-                    pf.category = PerfCategory::CacheLineSplit;
-                    pf.severity = PerfSeverity::High;
-                    pf.rule_id = "cache/struct-padding";
-                    pf.title = "Potential L1/L3 false sharing on 64B cache line";
-                    pf.function_or_type = slm.name;
-                    pf.file = slm.file;
-                    pf.line = slm.line;
-                    pf.column = col;
-                    pf.impact_score = 70u;
-                    pf.detail = "Fields '" + a.name + "' (offset " + std::to_string(a.offset_bytes) + "B) and '" +
-                                b.name + "' (offset " + std::to_string(b.offset_bytes) +
-                                "B) share 64B cache line " + std::to_string(a.offset_bytes / 64ULL);
-                    pf.recommendation =
-                        "Pad or align contended atomic fields with alignas(64) / "
-                        "std::hardware_destructive_interference_size.";
-                    perf_findings_.push_back(std::move(pf));
-                    emitted_false_sharing = true;
+                for (size_t j = i + 1; j < cache_fields.size(); ++j) {
+                    const FieldCacheInfo &b = cache_fields[j];
+                    const std::string b_low = toLowerCopy(b.name);
+                    const bool opposite = (a_prod && is_cons_name(b_low)) || (a_cons && is_prod_name(b_low));
+                    if (!opposite) {
+                        continue;
+                    }
+                    if ((a.offset_bytes / cache_line_bytes) != (b.offset_bytes / cache_line_bytes)) {
+                        continue;
+                    }
+                    if (a.is_aligned_sep && b.is_aligned_sep) {
+                        continue;
+                    }
+                    const std::string_view eff_sev =
+                        rules_.effectiveSeverity("gpu/ring-buffer-false-sharing", "high");
+                    if (eff_sev != "off") {
+                        PerfFinding pf;
+                        pf.category = PerfCategory::CacheLineSplit;
+                        pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::High);
+                        pf.rule_id = "gpu/ring-buffer-false-sharing";
+                        pf.title = "Ring/queue producer and consumer indices share cache line";
+                        pf.function_or_type = slm.name;
+                        pf.file = slm.file;
+                        pf.line = slm.line;
+                        pf.column = col;
+                        pf.impact_score = 75u;
+                        pf.detail = "Fields '" + a.name + "' (offset " + std::to_string(a.offset_bytes) +
+                                    "B) and '" + b.name + "' (offset " + std::to_string(b.offset_bytes) +
+                                    "B) share " + std::to_string(cache_line_bytes) + "B cache line";
+                        pf.recommendation = "Separate producer/consumer indices with alignas(" +
+                                            std::to_string(cache_line_bytes) + ").";
+                        perf_findings_.push_back(std::move(pf));
+                        emitted_ring_fs = true;
+                    }
                     break;
                 }
+            }
+        }
+
+        // 4. gpu/cbuffer-unaligned-256b (gpu, vulkan,d3d12,metal).
+        if (rules_.isRuleActiveForTargets("gpu/cbuffer-unaligned-256b", TargetDomain::Gpu, "vulkan,d3d12,metal") &&
+            (containsAnySubstring(lower_rec_name, {"cbuffer", "constantbuffer", "uniformbuffer", "uniforms"}) ||
+             containsWordInsensitive(lower_rec_name, "ubo")) &&
+            size_bytes > 16ULL && (size_bytes % 256ULL) != 0ULL) {
+            const std::string_view eff_sev = rules_.effectiveSeverity("gpu/cbuffer-unaligned-256b", "medium");
+            if (eff_sev != "off") {
+                PerfFinding pf;
+                pf.category = PerfCategory::CacheLineSplit;
+                pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                pf.rule_id = "gpu/cbuffer-unaligned-256b";
+                pf.title = "Constant/uniform buffer struct size not 256B-aligned";
+                pf.function_or_type = slm.name;
+                pf.file = slm.file;
+                pf.line = slm.line;
+                pf.column = col;
+                pf.impact_score = 50u;
+                pf.detail = "Struct '" + slm.name + "' size=" + std::to_string(size_bytes) +
+                            "B is not a multiple of 256B required for dynamic UBO/CBV offsets";
+                pf.recommendation = "Pad or align the struct to a multiple of 256 bytes for Vulkan/D3D12/Metal buffers.";
+                perf_findings_.push_back(std::move(pf));
             }
         }
         return true;
@@ -2438,6 +2933,46 @@ namespace traceql {
         const clang::SourceLocation loc = VD->getLocation();
         if (loc.isInvalid() || sm_.isInSystemHeader(loc))
             return true;
+
+        // 2b. concurrency/false-sharing-atomic-array (cpu, *): variable arrays of atomics with stride < cache line.
+        if (!isSystemOrExcludedLoc(loc) &&
+            rules_.isRuleActiveForTargets("concurrency/false-sharing-atomic-array", TargetDomain::Cpu, "*")) {
+            const clang::ASTContext &ctx = ci_.getASTContext();
+            if (const auto *CAT = ctx.getAsConstantArrayType(VD->getType());
+                CAT && CAT->getSize().getZExtValue() >= 2ULL) {
+                const clang::QualType elem_ty = CAT->getElementType();
+                if (!elem_ty.isNull() && !elem_ty->isDependentType() && !elem_ty->isIncompleteType() &&
+                    typeContainsStdAtomic(elem_ty)) {
+                    const uint64_t cache_line_bytes =
+                        std::max<uint64_t>(16ULL, rules_.config().thresholds.cache_line_bytes);
+                    const uint64_t elem_size = static_cast<uint64_t>(ctx.getTypeSizeInChars(elem_ty).getQuantity());
+                    if (elem_size > 0 && elem_size < cache_line_bytes) {
+                        const std::string_view eff_sev =
+                            rules_.effectiveSeverity("concurrency/false-sharing-atomic-array", "medium");
+                        if (eff_sev != "off") {
+                            PerfFinding pf;
+                            pf.category = PerfCategory::CacheLineSplit;
+                            pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                            pf.rule_id = "concurrency/false-sharing-atomic-array";
+                            pf.title = "Atomic array element stride smaller than cache line";
+                            pf.function_or_type = VD->getQualifiedNameAsString();
+                            unsigned vcol = 0;
+                            fillPresumedLocation(loc, pf.file, pf.line, vcol);
+                            pf.column = vcol;
+                            pf.impact_score = 70u;
+                            pf.detail = "Variable '" + VD->getNameAsString() + "' is an array of " +
+                                        std::to_string(CAT->getSize().getZExtValue()) +
+                                        " atomic element(s) with stride " + std::to_string(elem_size) + "B (< " +
+                                        std::to_string(cache_line_bytes) + "B)";
+                            pf.recommendation = "Wrap each element in an alignas(" +
+                                                std::to_string(cache_line_bytes) +
+                                                ") struct to avoid cross-thread false sharing.";
+                            perf_findings_.push_back(std::move(pf));
+                        }
+                    }
+                }
+            }
+        }
 
         if (isLocalNonStaticVar(VD)) {
             local_vars_.insert(VD);
@@ -2786,7 +3321,42 @@ namespace traceql {
         return true;
     }
 
-    bool RuntimeDependencyVisitor::VisitCXXMethodDecl(clang::CXXMethodDecl *) {
+    bool RuntimeDependencyVisitor::VisitCXXMethodDecl(clang::CXXMethodDecl *MD) {
+        if (!MD || !MD->isUserProvided() || !MD->doesThisDeclarationHaveABody() || MD->isDeleted() ||
+            MD->isDefaulted() || MD->isDependentContext() || MD->isInvalidDecl()) {
+            return true;
+        }
+        if (isSystemOrExcludedLoc(MD->getLocation()) || !rules_.isRuleEnabled("perf/missing-noexcept-move")) {
+            return true;
+        }
+        const auto *Ctor = llvm::dyn_cast<clang::CXXConstructorDecl>(MD);
+        const bool is_move_ctor = Ctor && Ctor->isMoveConstructor();
+        const bool is_move_assign = !Ctor && MD->isMoveAssignmentOperator();
+        if (!is_move_ctor && !is_move_assign) {
+            return true;
+        }
+        const auto *FPT = MD->getType()->getAs<clang::FunctionProtoType>();
+        if (!FPT || FPT->isNothrow() || FPT->getExceptionSpecType() == clang::EST_DependentNoexcept) {
+            return true;
+        }
+        const std::string_view eff_sev = rules_.effectiveSeverity("perf/missing-noexcept-move", "medium");
+        if (eff_sev == "off") {
+            return true;
+        }
+        PerfFinding pf;
+        pf.category = PerfCategory::L1L3Locality;
+        pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+        pf.rule_id = "perf/missing-noexcept-move";
+        pf.title = is_move_ctor ? "Move constructor is not noexcept" : "Move assignment operator is not noexcept";
+        pf.function_or_type = MD->getQualifiedNameAsString();
+        unsigned col = 0;
+        fillPresumedLocation(MD->getLocation(), pf.file, pf.line, col);
+        pf.column = col;
+        pf.impact_score = 50u;
+        pf.detail =
+            "Missing noexcept forces std::vector and other containers to fall back to copying on reallocation.";
+        pf.recommendation = "Add noexcept (or conditional noexcept(...)) if the move operation cannot throw.";
+        perf_findings_.push_back(std::move(pf));
         return true;
     }
 
@@ -4267,6 +4837,129 @@ namespace traceql {
         if (!VD)
             return;
         emitLifetimeRecord("use_after_free", "use_after_free", "use_after_free", VD->getNameAsString(), 85, loc);
+    }
+
+    bool RuntimeDependencyVisitor::VisitStringLiteral(clang::StringLiteral *SL) {
+        if (!SL || SL->getLength() < 24 || (!SL->isOrdinary() && !SL->isUTF8())) {
+            return true;
+        }
+        const clang::SourceLocation loc = SL->getBeginLoc();
+        if (isSystemOrExcludedLoc(loc)) {
+            return true;
+        }
+        const llvm::StringRef raw = SL->getString();
+        const std::string_view text(raw.data(), raw.size());
+        const bool looks_like_shader = containsAnySubstring(
+            text, {"gl_FragColor", "gl_SubgroupSize", "gl_FragDepth", "void main(", "SV_Target", "cbuffer",
+                   "local_size_x"});
+        if (!looks_like_shader) {
+            return true;
+        }
+        const bool is_fragment_shader =
+            containsAnySubstring(text, {"gl_FragColor", "gl_FragDepth", "SV_Target", "out vec4", "fragColor",
+                                        "gl_FragCoord", "@fragment", "[[stage(fragment)]]"});
+        const std::string owner = has_current_fn_perf_ ? current_fn_perf_.name : current_caller_;
+        std::string file;
+        unsigned line = 0;
+        unsigned col = 0;
+        fillPresumedLocation(loc, file, line, col);
+
+        // 5a. adreno/fp32-alu-pressure (gpu, adreno)
+        if (is_fragment_shader &&
+            rules_.isRuleActiveForTargets("adreno/fp32-alu-pressure", TargetDomain::Gpu, "adreno") &&
+            text.find("highp") != std::string_view::npos) {
+            const std::string lower = toLowerCopy(text);
+            if (containsAnySubstring(lower, {"color", "uv", "normal", "blend", "frag"})) {
+                const std::string_view eff_sev = rules_.effectiveSeverity("adreno/fp32-alu-pressure", "medium");
+                if (eff_sev != "off") {
+                    PerfFinding pf;
+                    pf.category = PerfCategory::L1L3Locality;
+                    pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                    pf.rule_id = "adreno/fp32-alu-pressure";
+                    pf.title = "Fragment shader uses highp FP32 ALU precision";
+                    pf.function_or_type = owner;
+                    pf.file = file;
+                    pf.line = line;
+                    pf.column = col;
+                    pf.impact_score = 45u;
+                    pf.detail = "Embedded fragment shader uses 'highp' on color/UV/normal/blend math.";
+                    pf.recommendation = "Prefer mediump/fp16 for color, UV, and blending math on Adreno GPUs.";
+                    perf_findings_.push_back(std::move(pf));
+                }
+            }
+        }
+
+        // 5b. adreno/shader-wave-occupancy-risk (gpu, adreno)
+        if (rules_.isRuleActiveForTargets("adreno/shader-wave-occupancy-risk", TargetDomain::Gpu, "adreno")) {
+            if (const uint64_t arr_len = findLargeShaderArrayDecl(text); arr_len >= 16ULL) {
+                const std::string_view eff_sev =
+                    rules_.effectiveSeverity("adreno/shader-wave-occupancy-risk", "medium");
+                if (eff_sev != "off") {
+                    PerfFinding pf;
+                    pf.category = PerfCategory::L1L3Locality;
+                    pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                    pf.rule_id = "adreno/shader-wave-occupancy-risk";
+                    pf.title = "Large local array in embedded shader risks low occupancy";
+                    pf.function_or_type = owner;
+                    pf.file = file;
+                    pf.line = line;
+                    pf.column = col;
+                    pf.impact_score = 50u;
+                    pf.detail = "Embedded shader declares a local array of length " + std::to_string(arr_len) +
+                                " (>= 16), which may spill registers to private memory.";
+                    pf.recommendation = "Use a UBO/SSBO lookup or unroll smaller fixed windows to preserve wave occupancy.";
+                    perf_findings_.push_back(std::move(pf));
+                }
+            }
+        }
+
+        // 5c. mali/early-zs-discard-break (gpu, mali,immortalis)
+        if (is_fragment_shader &&
+            rules_.isRuleActiveForTargets("mali/early-zs-discard-break", TargetDomain::Gpu, "mali,immortalis") &&
+            (text.find("discard;") != std::string_view::npos || text.find("gl_FragDepth") != std::string_view::npos)) {
+            const std::string_view eff_sev = rules_.effectiveSeverity("mali/early-zs-discard-break", "medium");
+            if (eff_sev != "off") {
+                PerfFinding pf;
+                pf.category = PerfCategory::BranchMispredict;
+                pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                pf.rule_id = "mali/early-zs-discard-break";
+                pf.title = "Fragment shader disables early-ZS via discard/FragDepth";
+                pf.function_or_type = owner;
+                pf.file = file;
+                pf.line = line;
+                pf.column = col;
+                pf.impact_score = 55u;
+                pf.detail = "Embedded fragment shader contains 'discard;' or writes 'gl_FragDepth'.";
+                pf.recommendation =
+                    "Separate opaque and alpha-tested passes or avoid depth writes to keep early-ZS enabled on Mali.";
+                perf_findings_.push_back(std::move(pf));
+            }
+        }
+
+        // 5d. mali/subgroup-size-assumption (gpu, mali,immortalis)
+        if (rules_.isRuleActiveForTargets("mali/subgroup-size-assumption", TargetDomain::Gpu, "mali,immortalis")) {
+            std::string matched;
+            if (hasHardcodedSubgroupOrLocalSize(text, matched)) {
+                const std::string_view eff_sev = rules_.effectiveSeverity("mali/subgroup-size-assumption", "medium");
+                if (eff_sev != "off") {
+                    PerfFinding pf;
+                    pf.category = PerfCategory::L1L3Locality;
+                    pf.severity = perfSeverityFromString(eff_sev, PerfSeverity::Medium);
+                    pf.rule_id = "mali/subgroup-size-assumption";
+                    pf.title = "Embedded shader assumes hardcoded subgroup/workgroup size";
+                    pf.function_or_type = owner;
+                    pf.file = file;
+                    pf.line = line;
+                    pf.column = col;
+                    pf.impact_score = 45u;
+                    pf.detail = "Embedded shader contains hardcoded '" + matched + "'.";
+                    pf.recommendation =
+                        "Query subgroup size dynamically or use VK_EXT_subgroup_size_control on Mali/Immortalis GPUs.";
+                    perf_findings_.push_back(std::move(pf));
+                }
+            }
+        }
+        return true;
     }
 
     void RuntimeDependencyVisitor::recordHotAllocSite(std::string_view alloc_name, clang::SourceLocation loc) {

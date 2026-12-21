@@ -1,9 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
-project(TraceQL VERSION 1.0.0 LANGUAGES CXX)
+project(TraceQL VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Modular domain options (CPU-only builds download zero GPU deps)
+option(TRACEQL_ENABLE_GPU "Enable GPU shader analyzer module (SPIR-V/GLSL/HLSL/MSL/WGSL/bgfx)" ON)
+option(TRACEQL_FETCH_GPU_DEPS "Fetch optional GPU analysis deps (SPIRV-Reflect, SPIRV-Cross) via FetchContent" OFF)
+option(TRACEQL_FETCH_SPIRV_TOOLS "Fetch optional KhronosGroup/SPIRV-Tools via FetchContent (heavy)" OFF)
+option(TRACEQL_ENABLE_CODEGEN "Enable post-codegen objdump/llvm-mca/Zydis/Capstone analyzer module" ON)
+option(TRACEQL_FETCH_CODEGEN_DEPS "Fetch optional codegen disassemblers (Zydis, Capstone) via FetchContent" OFF)
 
 enable_testing()
 
@@ -63,7 +70,7 @@ add_library(TraceQLSymbols STATIC
 target_include_directories(TraceQLSymbols PUBLIC ${TRACEQL_INCLUDE_DIRS})
 
 # 2. Analysis (Behavior, DatasetLoader, Entropy, Lock, Taint, PointsTo, PerfAnalyzer)
-add_library(TraceQLAnalysis STATIC
+set(TRACEQL_ANALYSIS_SOURCES
     traceql_analysis/behavior_classifier.cpp
     traceql_analysis/dataset_loader.cpp
     traceql_analysis/entropy_analyzer.cpp
@@ -73,13 +80,188 @@ add_library(TraceQLAnalysis STATIC
     traceql_analysis/taint_tracker.cpp
     traceql_base/aho_corasick.cpp
     traceql_base/fixpoint_solver.cpp
+    traceql_base/suppression.cpp
 )
-target_include_directories(TraceQLAnalysis PUBLIC ${TRACEQL_INCLUDE_DIRS})
+set(TRACEQL_HAS_GPU_ANALYZER_VAL 0)
+set(TRACEQL_HAS_SPIRV_REFLECT_VAL 0)
+set(TRACEQL_HAS_SPIRV_CROSS_VAL 0)
+set(TRACEQL_HAS_SPIRV_TOOLS_VAL 0)
+set(TRACEQL_HAS_CODEGEN_ANALYZER_VAL 0)
+set(TRACEQL_HAS_ZYDIS_VAL 0)
+set(TRACEQL_HAS_CAPSTONE_VAL 0)
+set(TRACEQL_EXTRA_ANALYSIS_INCLUDES "")
+set(TRACEQL_EXTRA_ANALYSIS_LIBS "")
+
+if(TRACEQL_ENABLE_GPU)
+    list(APPEND TRACEQL_ANALYSIS_SOURCES traceql_shader/shader_analyzer.cpp)
+    set(TRACEQL_HAS_GPU_ANALYZER_VAL 1)
+
+    # Optional KhronosGroup/SPIRV-Reflect (local vendored copy or FetchContent when TRACEQL_FETCH_GPU_DEPS=ON)
+    set(TRACEQL_SPIRV_REFLECT_DIR "")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SPIRV-Reflect/spirv_reflect.c")
+        set(TRACEQL_SPIRV_REFLECT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SPIRV-Reflect")
+    elseif(TRACEQL_FETCH_GPU_DEPS)
+        include(FetchContent)
+        FetchContent_Declare(
+            spirv_reflect
+            GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Reflect.git
+            GIT_TAG main
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_GetProperties(spirv_reflect)
+        if(NOT spirv_reflect_POPULATED)
+            FetchContent_Populate(spirv_reflect)
+        endif()
+        if(EXISTS "${spirv_reflect_SOURCE_DIR}/spirv_reflect.c")
+            set(TRACEQL_SPIRV_REFLECT_DIR "${spirv_reflect_SOURCE_DIR}")
+        endif()
+    endif()
+
+    if(TRACEQL_SPIRV_REFLECT_DIR)
+        add_library(traceql_spirv_reflect STATIC "${TRACEQL_SPIRV_REFLECT_DIR}/spirv_reflect.c")
+        target_include_directories(traceql_spirv_reflect PUBLIC "${TRACEQL_SPIRV_REFLECT_DIR}")
+        list(APPEND TRACEQL_EXTRA_ANALYSIS_INCLUDES "${TRACEQL_SPIRV_REFLECT_DIR}")
+        list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS traceql_spirv_reflect)
+        set(TRACEQL_HAS_SPIRV_REFLECT_VAL 1)
+        message(STATUS "TraceQL: SPIRV-Reflect enabled from ${TRACEQL_SPIRV_REFLECT_DIR}")
+    else()
+        message(STATUS "TraceQL: GPU shader analyzer enabled (built-in SPIR-V parser; pass -DTRACEQL_FETCH_GPU_DEPS=ON for SPIRV-Reflect/SPIRV-Cross)")
+    endif()
+
+    # Optional KhronosGroup/SPIRV-Cross
+    set(TRACEQL_SPIRV_CROSS_DIR "")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SPIRV-Cross/CMakeLists.txt")
+        set(TRACEQL_SPIRV_CROSS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SPIRV-Cross")
+    elseif(TRACEQL_FETCH_GPU_DEPS)
+        include(FetchContent)
+        set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_GLSL ON CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_HLSL ON CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_MSL ON CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_CPP OFF CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_REFLECT ON CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            spirv_cross
+            GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+            GIT_TAG main
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(spirv_cross)
+        if(TARGET spirv-cross-core)
+            list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS spirv-cross-core spirv-cross-glsl spirv-cross-msl spirv-cross-hlsl)
+            list(APPEND TRACEQL_EXTRA_ANALYSIS_INCLUDES "${spirv_cross_SOURCE_DIR}")
+            set(TRACEQL_HAS_SPIRV_CROSS_VAL 1)
+            message(STATUS "TraceQL: SPIRV-Cross enabled via FetchContent")
+        endif()
+    endif()
+    if(TRACEQL_SPIRV_CROSS_DIR AND NOT TARGET spirv-cross-core)
+        set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+        set(SPIRV_CROSS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+        add_subdirectory("${TRACEQL_SPIRV_CROSS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/spirv_cross_build")
+        list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS spirv-cross-core spirv-cross-glsl spirv-cross-msl spirv-cross-hlsl)
+        list(APPEND TRACEQL_EXTRA_ANALYSIS_INCLUDES "${TRACEQL_SPIRV_CROSS_DIR}")
+        set(TRACEQL_HAS_SPIRV_CROSS_VAL 1)
+        message(STATUS "TraceQL: SPIRV-Cross enabled from ${TRACEQL_SPIRV_CROSS_DIR}")
+    endif()
+
+    # Optional KhronosGroup/SPIRV-Tools (heavy; off unless explicitly requested)
+    if(TRACEQL_FETCH_SPIRV_TOOLS)
+        include(FetchContent)
+        set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
+        set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            spirv_tools
+            GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Tools.git
+            GIT_TAG main
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(spirv_tools)
+        if(TARGET SPIRV-Tools-static)
+            list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS SPIRV-Tools-static)
+            set(TRACEQL_HAS_SPIRV_TOOLS_VAL 1)
+            message(STATUS "TraceQL: SPIRV-Tools enabled via FetchContent")
+        endif()
+    endif()
+else()
+    message(STATUS "TraceQL: GPU shader analyzer disabled (CPU-only build)")
+endif()
+
+if(TRACEQL_ENABLE_CODEGEN)
+    list(APPEND TRACEQL_ANALYSIS_SOURCES traceql_codegen/codegen_analyzer.cpp)
+    set(TRACEQL_HAS_CODEGEN_ANALYZER_VAL 1)
+    if(TRACEQL_FETCH_CODEGEN_DEPS)
+        include(FetchContent)
+        # Zydis (x86/x86-64 decoder)
+        set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+        set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(ZYDIS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(
+            Zydis
+            GIT_REPOSITORY https://github.com/zyantific/zydis.git
+            GIT_TAG master
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(Zydis)
+        if(TARGET Zydis)
+            list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS Zydis)
+            set(TRACEQL_HAS_ZYDIS_VAL 1)
+            message(STATUS "TraceQL: Zydis x86-64 decoder enabled via FetchContent")
+        endif()
+
+        # Capstone (ARM64/multi-arch decoder)
+        set(CAPSTONE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(CAPSTONE_BUILD_CSTOOL OFF CACHE BOOL "" FORCE)
+        set(CAPSTONE_INSTALL OFF CACHE BOOL "" FORCE)
+        set(CAPSTONE_ARCHITECTURE_DEFAULT OFF CACHE BOOL "" FORCE)
+        set(CAPSTONE_ARM64_SUPPORT ON CACHE BOOL "" FORCE)
+        set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" CACHE FILEPATH "" FORCE)
+        FetchContent_Declare(
+            capstone
+            GIT_REPOSITORY https://github.com/capstone-engine/capstone.git
+            GIT_TAG 5.0.5
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_GetProperties(capstone)
+        if(NOT capstone_POPULATED)
+            FetchContent_Populate(capstone)
+            file(READ "${capstone_SOURCE_DIR}/CMakeLists.txt" _cap_cmake)
+            string(REPLACE "include(CPackConfig.txt)" "# disabled for TraceQL subbuild" _cap_cmake "${_cap_cmake}")
+            file(WRITE "${capstone_SOURCE_DIR}/CMakeLists.txt" "${_cap_cmake}")
+            add_subdirectory("${capstone_SOURCE_DIR}" "${capstone_BINARY_DIR}")
+        endif()
+        if(TARGET capstone)
+            list(APPEND TRACEQL_EXTRA_ANALYSIS_LIBS capstone)
+            list(APPEND TRACEQL_EXTRA_ANALYSIS_INCLUDES "${capstone_SOURCE_DIR}/include")
+            set(TRACEQL_HAS_CAPSTONE_VAL 1)
+            message(STATUS "TraceQL: Capstone ARM64 decoder enabled via FetchContent")
+        endif()
+    endif()
+    message(STATUS "TraceQL: Post-codegen analyzer enabled (llvm-objdump/objdump/llvm-mca)")
+else()
+    message(STATUS "TraceQL: Post-codegen analyzer disabled")
+endif()
+
+add_library(TraceQLAnalysis STATIC ${TRACEQL_ANALYSIS_SOURCES})
+target_include_directories(TraceQLAnalysis PUBLIC ${TRACEQL_INCLUDE_DIRS} ${TRACEQL_EXTRA_ANALYSIS_INCLUDES})
+target_compile_definitions(TraceQLAnalysis PUBLIC
+    TRACEQL_HAS_GPU_ANALYZER=${TRACEQL_HAS_GPU_ANALYZER_VAL}
+    TRACEQL_HAS_SPIRV_REFLECT=${TRACEQL_HAS_SPIRV_REFLECT_VAL}
+    TRACEQL_HAS_SPIRV_CROSS=${TRACEQL_HAS_SPIRV_CROSS_VAL}
+    TRACEQL_HAS_SPIRV_TOOLS=${TRACEQL_HAS_SPIRV_TOOLS_VAL}
+    TRACEQL_HAS_CODEGEN_ANALYZER=${TRACEQL_HAS_CODEGEN_ANALYZER_VAL}
+    TRACEQL_HAS_ZYDIS=${TRACEQL_HAS_ZYDIS_VAL}
+    TRACEQL_HAS_CAPSTONE=${TRACEQL_HAS_CAPSTONE_VAL}
+)
 target_link_libraries(TraceQLAnalysis PUBLIC
     TraceQLPlatform
     nlohmann_json
     concurrentqueue
     yaml-cpp::yaml-cpp
+    ${TRACEQL_EXTRA_ANALYSIS_LIBS}
 )
 
 # 3. Patterns & Cross-TU Aggregator
