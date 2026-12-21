@@ -74,6 +74,7 @@ target_include_directories(TraceQLSymbols PUBLIC ${TRACEQL_INCLUDE_DIRS})
 
 # 2. Analysis (Behavior, DatasetLoader, Entropy, Lock, Taint, PointsTo, PerfAnalyzer)
 set(TRACEQL_ANALYSIS_SOURCES
+    traceql_analysis/abi_diff.cpp
     traceql_analysis/behavior_classifier.cpp
     traceql_analysis/behavior_classifier_helpers.cpp
     traceql_analysis/behavior_classifier_patterns.cpp

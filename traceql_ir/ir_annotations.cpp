@@ -6,6 +6,9 @@
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Module.h"
 
+#include <cstdlib>
+#include <filesystem>
+
 namespace traceql::ir_internal {
 
     bool FunctionAnnotations::isRuleSuppressed(const std::string &rule_id) const noexcept {
@@ -70,6 +73,39 @@ namespace traceql::ir_internal {
             }
         }
         return result;
+    }
+
+    InterposeConfig resolveInterposeConfig(const llvm::Module &M, const std::string &explicit_path) {
+        InterposeConfig icfg;
+        if (!explicit_path.empty()) {
+            (void)icfg.loadFromFile(explicit_path);
+            return icfg;
+        }
+        if (const char *env_cfg = std::getenv("TRACEQL_CONFIG"); env_cfg != nullptr && *env_cfg != '\0') {
+            (void)icfg.loadFromFile(env_cfg);
+            return icfg;
+        }
+        std::filesystem::path cur;
+        if (!M.getSourceFileName().empty()) {
+            cur = std::filesystem::path(M.getSourceFileName()).parent_path();
+        }
+        if (cur.empty()) {
+            std::error_code ec;
+            cur = std::filesystem::current_path(ec);
+        }
+        std::error_code ec;
+        for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
+            const auto cand = cur / ".traceql.json";
+            if (std::filesystem::is_regular_file(cand, ec)) {
+                (void)icfg.loadFromFile(cand);
+                return icfg;
+            }
+            if (cur == cur.parent_path()) {
+                break;
+            }
+            cur = cur.parent_path();
+        }
+        return icfg;
     }
 
 } // namespace traceql::ir_internal

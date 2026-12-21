@@ -54,6 +54,9 @@ namespace traceql {
                   << "  --analyze-binary <file>                Analyze machine-code disassembly via llvm-objdump/objdump\n"
                  << "  --project-build-dir <dir>              Classify shared libs inside <dir> as [project] vs [external]\n"
                  << "  --freestanding-check                   Emit deps/external-runtime-dep for any external shared lib\n"
+                 << "  --check-abi <baseline.json>            Detect breaking struct size/align/padding drift\n"
+                 << "  --write-abi <file.json>                Write current struct layout snapshot as ABI baseline\n"
+                 << "  --build-time                           Report slowest TUs during --compile-commands\n"
                   << "  --filter <regex>                       Regex to include only matching TU file paths\n"
                   << "  --exclude <regex>                      Regex to exclude matching TU file paths\n"
                   << "  --jobs <N>                             Parallel worker threads (default: hardware concurrency)\n\n"
@@ -459,6 +462,24 @@ namespace traceql {
                     return false;
                 }
                 opts.write_baseline_path = std::string(value);
+            } else if (flag == "--check-abi") {
+                if (!needValue())
+                    return false;
+                if (value.empty()) {
+                    error_out = "missing value for --check-abi";
+                    return false;
+                }
+                opts.check_abi_path = std::string(value);
+            } else if (flag == "--write-abi") {
+                if (!needValue())
+                    return false;
+                if (value.empty()) {
+                    error_out = "missing value for --write-abi";
+                    return false;
+                }
+                opts.write_abi_path = std::string(value);
+            } else if (flag == "--build-time") {
+                opts.build_time = true;
             } else if (flag == "--analyze-shaders") {
                 if (!needValue())
                     return false;

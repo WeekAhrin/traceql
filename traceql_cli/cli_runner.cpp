@@ -1,6 +1,7 @@
 #include "traceql_cli/cli_runner.h"
 
 #include "traceql_analysis/dataset_loader.h"
+#include "traceql_analysis/abi_diff.h"
 #include "traceql_analysis/perf_analyzer.h"
 #include "traceql_base/rule_registry.h"
 #include "traceql_base/suppression.h"
@@ -409,6 +410,24 @@ namespace traceql {
                           << ")\n";
             }
             diff_filter.emplace(std::move(filter));
+        }
+
+        if (!opts.write_abi_path.empty()) {
+            if (!writeAbiBaseline(opts.write_abi_path, aggregator.structLayouts())) {
+                std::cerr << "[traceql] error: failed to write ABI baseline: " << opts.write_abi_path << "\n";
+                return 1;
+            }
+        }
+        if (!opts.check_abi_path.empty()) {
+            std::vector<StructLayoutMetric> abi_base;
+            if (!loadAbiBaseline(opts.check_abi_path, abi_base)) {
+                std::cerr << "[traceql] error: failed to load ABI baseline: " << opts.check_abi_path << "\n";
+                return 1;
+            }
+            const auto drift = checkAbiLayoutDrift(abi_base, aggregator.structLayouts(), opts.check_abi_path);
+            for (const auto &pf : drift) {
+                report.perf_findings.push_back(pf);
+            }
         }
 
         size_t failing_findings = 0;

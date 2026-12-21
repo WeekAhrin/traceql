@@ -130,39 +130,6 @@ namespace traceql {
             return TraceqlConfig::discoverAndLoad(start_dir);
         }
 
-        InterposeConfig resolveInterposeConfig(const llvm::Module &M) {
-            InterposeConfig icfg;
-            if (!TraceqlConfigPath.empty()) {
-                (void)icfg.loadFromFile(TraceqlConfigPath.getValue());
-                return icfg;
-            }
-            if (const char *env_cfg = std::getenv("TRACEQL_CONFIG"); env_cfg != nullptr && *env_cfg != '\0') {
-                (void)icfg.loadFromFile(env_cfg);
-                return icfg;
-            }
-            std::filesystem::path cur;
-            if (!M.getSourceFileName().empty()) {
-                cur = std::filesystem::path(M.getSourceFileName()).parent_path();
-            }
-            if (cur.empty()) {
-                std::error_code ec;
-                cur = std::filesystem::current_path(ec);
-            }
-            std::error_code ec;
-            for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
-                const auto cand = cur / ".traceql.json";
-                if (std::filesystem::is_regular_file(cand, ec)) {
-                    (void)icfg.loadFromFile(cand);
-                    return icfg;
-                }
-                if (cur == cur.parent_path()) {
-                    break;
-                }
-                cur = cur.parent_path();
-            }
-            return icfg;
-        }
-
         void scanDirectCallPatternRules(IrPassContext &ctx, const llvm::Function &F,
                                         const std::string &caller_name, FunctionPerfMetric &fn_metric,
                                         const llvm::BasicBlock &BB, const llvm::CallBase *CB,
@@ -223,6 +190,24 @@ namespace traceql {
             emitRule(IrRuleKind::HotAlloc, PerfCategory::HotPathAlloc,
                      (loop_depth > 0 && fn_metric.is_hot_named) ? PerfSeverity::Critical : PerfSeverity::High,
                      (loop_depth > 0) ? 85u : 70u, "Call to '" + callee_demangled + "' " + where);
+            if (st.ann_no_alloc) {
+                if (const IrPatternRule *alloc_rule =
+                        ctx.rules.matchCall(IrRuleKind::HotAlloc, callee_raw, callee_demangled, 1u, true)) {
+                    (void)alloc_rule;
+                    PerfFinding pf;
+                    pf.category = PerfCategory::HotPathAlloc;
+                    pf.severity = PerfSeverity::Critical;
+                    pf.rule_id = "perf/no-alloc-violation";
+                    pf.title = "Heap allocation inside [[clang::annotate(\"traceql::no_alloc\")]] function";
+                    pf.function_or_type = caller_name;
+                    populatePerfLocation(CB, F, ctx.config, pf.file, pf.line, pf.column);
+                    pf.impact_score = 95u;
+                    pf.detail = "Call to '" + callee_demangled + "' violates traceql::no_alloc contract.";
+                    pf.recommendation = "Move allocation outside this function or use stack/arena storage.";
+                    emitPerfFinding(ctx.perf_findings, std::move(pf), ctx.rules, &ctx.fail_build_count,
+                                    TargetDomain::Cpu, "*");
+                }
+            }
             emitRule(IrRuleKind::LockInLoop, PerfCategory::L1L3Locality, PerfSeverity::High, 70u,
                      "Call to '" + callee_demangled + "' " + where, true, true);
             emitRule(IrRuleKind::AssociativeLookup, PerfCategory::L1L3Locality, PerfSeverity::Low, 30u,
@@ -652,7 +637,7 @@ namespace traceql {
 
         collectGlobalSecurityFindings(ctx);
 
-        const InterposeConfig interpose_cfg = resolveInterposeConfig(M);
+        const InterposeConfig interpose_cfg = resolveInterposeConfig(M, TraceqlConfigPath.getValue());
         if (interpose_cfg.enabled && !interpose_cfg.rewrites.empty()) {
             const IrInterposeStats istats = applyIrInterposition(M, interpose_cfg);
             if (istats.calls_rewritten > 0) {

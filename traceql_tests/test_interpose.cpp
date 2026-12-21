@@ -1,3 +1,4 @@
+#include "traceql_analysis/abi_diff.h"
 #include "traceql_interpose/interpose_config.h"
 #if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
 #include "traceql_interpose/interpose_verifier.h"
@@ -97,3 +98,27 @@ TEST(InterposeTest, VerifiesForbiddenLibsSymbolsAndRequiredProvider) {
     EXPECT_TRUE(good_findings.empty());
 }
 #endif
+
+TEST(AbiDiffTest, DetectsBreakingSizeAndPaddingDrift) {
+    using namespace traceql;
+
+    StructLayoutMetric base_s;
+    base_s.name = "Vertex";
+    base_s.size_bytes = 32;
+    base_s.align_bytes = 8;
+    base_s.padding_bytes = 4;
+    base_s.field_count = 3;
+
+    StructLayoutMetric cur_s = base_s;
+    cur_s.size_bytes = 40;
+    cur_s.padding_bytes = 8;
+
+    const auto drift = checkAbiLayoutDrift({base_s}, {cur_s}, "abi_base.json");
+    ASSERT_EQ(drift.size(), 1u);
+    EXPECT_EQ(drift[0].rule_id, "abi/layout-drift");
+    EXPECT_EQ(drift[0].severity, PerfSeverity::Critical);
+    EXPECT_NE(drift[0].detail.find("32B->40B"), std::string::npos);
+
+    // Clean comparison yields zero findings.
+    EXPECT_TRUE(checkAbiLayoutDrift({base_s}, {base_s}, "abi_base.json").empty());
+}

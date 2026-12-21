@@ -305,6 +305,7 @@ namespace traceql {
         std::atomic<size_t> misses{0};
         std::atomic<size_t> failed{0};
         std::mutex results_mutex;
+        std::vector<std::pair<double, std::string>> tu_timings;
 
         auto worker = [&]() {
             for (;;) {
@@ -365,6 +366,7 @@ namespace traceql {
                 }
                 ast_cmd.push_back(job.file);
 
+                const auto tu_t0 = std::chrono::steady_clock::now();
                 std::string stderr_buf;
                 const int ast_rc = runSubprocess(ast_cmd, job.directory, stderr_buf);
                 if (ast_rc != 0 || !std::filesystem::is_regular_file(ast_out, ec)) {
@@ -426,7 +428,12 @@ namespace traceql {
                 cache.updateEntry(key, job.file, cmd_hash, ast_out, ir_out, dep_path, deps);
                 misses.fetch_add(1, std::memory_order_relaxed);
 
+                const double tu_ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tu_t0).count();
                 std::lock_guard lock(results_mutex);
+                if (opts.build_time) {
+                    tu_timings.emplace_back(tu_ms, job.file);
+                }
                 pattern_files.insert(pattern_files.end(), tu_outputs.begin(), tu_outputs.end());
             }
         };
@@ -446,6 +453,16 @@ namespace traceql {
             std::cout << "  compile      " << tu_jobs.size() << " TUs, " << hits.load() << " hits, " << misses.load()
                       << " misses, " << failed.load() << " failed (" << std::fixed << std::setprecision(2) << elapsed_s
                       << "s)\n";
+        }
+        if (opts.build_time && !tu_timings.empty()) {
+            std::sort(tu_timings.begin(), tu_timings.end(),
+                      [](const auto &a, const auto &b) { return a.first > b.first; });
+            const size_t limit = std::min<size_t>(10, tu_timings.size());
+            std::cout << "  build-time   top " << limit << " slowest TU(s):\n";
+            for (size_t i = 0; i < limit; ++i) {
+                std::cout << "    " << std::right << std::setw(7) << std::fixed << std::setprecision(1)
+                          << tu_timings[i].first << " ms  " << tu_timings[i].second << "\n";
+            }
         }
         return 0;
     }
