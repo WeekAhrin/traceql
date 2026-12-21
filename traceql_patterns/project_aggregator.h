@@ -61,6 +61,11 @@ namespace traceql {
             return perf_findings_;
         }
 
+        /// @brief Returns all loaded call-pattern records across translation units.
+        [[nodiscard]] const std::vector<CallPatternRecord> &records() const noexcept {
+            return records_;
+        }
+
         /// @brief Builds a merged CallPatternCollector with cross-TU calls marked as
         ///        `is_intra_tu_call = true` whenever a call's `symbol` matches any
         ///        `caller_function` defined in any loaded TU.

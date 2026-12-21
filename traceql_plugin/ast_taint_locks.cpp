@@ -195,10 +195,13 @@ namespace traceql {
             collector_->add(std::move(rec));
         }
 
-        reportExternal(name, usage_type, category, resolved_lib_name,
-                       header_filename.empty() ? std::string_view("built-in/extern")
-                                               : std::string_view(header_filename),
-                       is_builtin, call_loc);
+        const bool is_real_runtime_dep = !is_builtin && (!FD->hasBody() || !resolved_lib_name.empty());
+        if (is_real_runtime_dep) {
+            reportExternal(name, usage_type, category, resolved_lib_name,
+                           header_filename.empty() ? std::string_view("built-in/extern")
+                                                   : std::string_view(header_filename),
+                           is_builtin, call_loc);
+        }
     }
 
     void RuntimeDependencyVisitor::fillPresumedLocation(clang::SourceLocation loc, std::string &file, unsigned &line,

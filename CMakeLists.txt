@@ -208,6 +208,7 @@ if(TRACEQL_ENABLE_CODEGEN)
     list(APPEND TRACEQL_ANALYSIS_SOURCES
         traceql_codegen/codegen_analyzer.cpp
         traceql_codegen/codegen_decoders.cpp
+        traceql_codegen/codegen_deps.cpp
         traceql_codegen/codegen_helpers.cpp
     )
     set(TRACEQL_HAS_CODEGEN_ANALYZER_VAL 1)

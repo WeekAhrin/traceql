@@ -4,6 +4,8 @@
 #include "traceql_base/suppression.h"
 #if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
 #include "traceql_codegen/codegen_analyzer.h"
+#include "traceql_codegen/codegen_deps.h"
+#include "traceql_patterns/call_pattern.h"
 #endif
 #if !defined(TRACEQL_HAS_GPU_ANALYZER) || TRACEQL_HAS_GPU_ANALYZER
 #include "traceql_shader/shader_analyzer.h"
@@ -175,6 +177,51 @@ TEST(CodegenAnalyzerTest, Arm64LlscAndIcacheBloatThreshold) {
     EXPECT_GE(res.functions[0].llsc_ops, 2u);
     EXPECT_TRUE(hasPerfRule(res.findings, "arm64/llsc-atomic-asm"));
     EXPECT_TRUE(hasPerfRule(res.findings, "cache/icache-bloat-asm"));
+}
+
+TEST(CodegenAnalyzerTest, ParsesReadelfDepsAndReconcilesAstCalls) {
+    using namespace traceql;
+
+    const std::string_view readelf_txt =
+        "Dynamic section at offset 0x2000 contains 2 entries:\n"
+        " 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]\n"
+        " 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]\n"
+        "Symbol table '.dynsym' contains 4 entries:\n"
+        "   Num:    Value          Size Type    Bind   Vis      Ndx Name\n"
+        "     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND malloc@GLIBC_2.2.5 (2)\n"
+        "     2: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND sin@GLIBC_2.2.5 (3)\n"
+        "     3: 0000000000001234    42 FUNC    GLOBAL DEFAULT   14 localFn\n";
+
+    const BinaryDependencyInfo deps = parseReadelfDeps(readelf_txt);
+    ASSERT_EQ(deps.needed_libs.size(), 2u);
+    EXPECT_EQ(deps.needed_libs[0], "libc.so.6");
+    EXPECT_EQ(deps.needed_libs[1], "libm.so.6");
+    ASSERT_EQ(deps.imported_symbols.size(), 2u);
+    EXPECT_EQ(deps.imported_symbols[0], "malloc");
+    EXPECT_EQ(deps.imported_symbols[1], "sin");
+
+    CallPatternRecord rec_malloc;
+    rec_malloc.symbol = "malloc";
+    rec_malloc.library = "libc.so.6";
+    rec_malloc.source_file = "app.cpp";
+    rec_malloc.line = 12;
+
+    CallPatternRecord rec_inline;
+    rec_inline.symbol = "size";
+    rec_inline.library = "header-inline (c++)";
+
+    CallPatternRecord rec_static;
+    rec_static.symbol = "helperFromStaticLib";
+    rec_static.library = "libhelper.a";
+
+    const ReconciledDepsResult reconciled =
+        reconcileExternalDeps({rec_malloc, rec_inline, rec_static}, deps);
+    ASSERT_EQ(reconciled.confirmed.size(), 1u);
+    EXPECT_EQ(reconciled.confirmed[0].symbol, "malloc");
+    ASSERT_EQ(reconciled.eliminated_in_link.size(), 1u);
+    EXPECT_EQ(reconciled.eliminated_in_link[0].symbol, "helperFromStaticLib");
+    ASSERT_EQ(reconciled.binary_only.size(), 1u);
+    EXPECT_EQ(reconciled.binary_only[0], "sin");
 }
 #endif
 

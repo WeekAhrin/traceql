@@ -13,6 +13,7 @@
 #include "traceql_cli/git_diff.h"
 #if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
 #include "traceql_codegen/codegen_analyzer.h"
+#include "traceql_codegen/codegen_deps.h"
 #endif
 #include "traceql_patterns/behavior_rule_emitter.h"
 #include "traceql_patterns/project_aggregator.h"
@@ -321,6 +322,22 @@ namespace traceql {
             }
             for (auto &pf : cres.findings) {
                 report.perf_findings.push_back(std::move(pf));
+            }
+            const BinaryDependencyInfo bin_deps = extractBinaryDependencies(bp);
+            if (bin_deps.tool_available && (!bin_deps.needed_libs.empty() || !bin_deps.imported_symbols.empty())) {
+                const ReconciledDepsResult rec = reconcileExternalDeps(aggregator.records(), bin_deps);
+                std::string dep_det = std::to_string(bin_deps.needed_libs.size()) + " libs, " +
+                                      std::to_string(bin_deps.imported_symbols.size()) + " imports";
+                if (!aggregator.records().empty()) {
+                    dep_det += " (" + std::to_string(rec.confirmed.size()) + " ast-confirmed, " +
+                               std::to_string(rec.eliminated_in_link.size()) + " dropped)";
+                }
+                RailStep dep_step;
+                dep_step.label = "deps";
+                dep_step.score = 100;
+                dep_step.status = "ok";
+                dep_step.detail = std::move(dep_det);
+                rail_steps.push_back(std::move(dep_step));
             }
 #endif
         }
