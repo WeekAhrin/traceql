@@ -67,6 +67,7 @@ namespace traceql {
         uint32_t field_count{0};
         std::string file;
         uint32_t line{0};
+        bool abi_stable{false};
 
         [[nodiscard]] double paddingRatio() const noexcept {
             return size_bytes > 0 ? static_cast<double>(padding_bytes) / static_cast<double>(size_bytes) : 0.0;

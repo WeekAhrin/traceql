@@ -42,6 +42,11 @@ namespace traceql::ir_internal {
         bool ann_no_auto_trace{false};
         bool ann_force_trace{false};
         bool ann_no_alloc{false};
+        bool ann_no_lock{false};
+        bool ann_no_syscall{false};
+        bool ann_no_global_write{false};
+        bool ann_no_external_lib{false};
+        std::vector<std::string> ann_forbid_libs;
         std::vector<std::string> ann_suppressed_rules;
         const llvm::Instruction *first_ptr_chase_inst{nullptr};
         uint64_t total_static_alloca_bytes{0};

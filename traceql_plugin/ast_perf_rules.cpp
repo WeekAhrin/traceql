@@ -286,6 +286,12 @@ namespace traceql {
         slm.padding_bytes = padding_bytes;
         slm.cache_lines = cache_lines;
         slm.field_count = field_count;
+        for (const clang::AnnotateAttr *ann : D->specific_attrs<clang::AnnotateAttr>()) {
+            if (ann->getAnnotation() == "traceql::abi_stable") {
+                slm.abi_stable = true;
+                break;
+            }
+        }
         unsigned col = 0;
         fillPresumedLocation(loc, slm.file, slm.line, col);
         struct_layouts_.push_back(slm);

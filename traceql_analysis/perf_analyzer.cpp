@@ -158,6 +158,7 @@ namespace traceql {
             {"padding_bytes", padding_bytes},
             {"cache_lines", cache_lines},
             {"field_count", field_count},
+            {"abi_stable", abi_stable},
             {"file", file},
             {"line", line},
         };
@@ -171,6 +172,7 @@ namespace traceql {
         s.padding_bytes = j.value("padding_bytes", uint64_t{0});
         s.cache_lines = j.value("cache_lines", 0U);
         s.field_count = j.value("field_count", 0U);
+        s.abi_stable = j.value("abi_stable", false);
         s.file = j.value("file", "");
         s.line = j.value("line", 0U);
         return s;

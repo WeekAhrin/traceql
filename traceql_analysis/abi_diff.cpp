@@ -94,16 +94,20 @@ namespace traceql {
             if (pad_changed) {
                 detail << " padding " << prev.padding_bytes << "B->" << cur.padding_bytes << "B";
             }
+            const bool is_marked_stable = (cur.abi_stable || prev.abi_stable);
             PerfFinding pf;
             pf.category = PerfCategory::CacheLineSplit;
-            pf.severity = (size_changed || align_changed) ? PerfSeverity::Critical : PerfSeverity::Medium;
-            pf.rule_id = "abi/layout-drift";
-            pf.title = (size_changed || align_changed) ? "Breaking ABI struct layout change"
-                                                       : "Struct padding/field layout changed";
+            pf.severity = (size_changed || align_changed || is_marked_stable) ? PerfSeverity::Critical
+                                                                              : PerfSeverity::Medium;
+            pf.rule_id = is_marked_stable ? "abi/stable-layout-drift" : "abi/layout-drift";
+            pf.title = is_marked_stable
+                           ? "ABI-stable struct layout changed"
+                           : ((size_changed || align_changed) ? "Breaking ABI struct layout change"
+                                                              : "Struct padding/field layout changed");
             pf.function_or_type = cur.name;
             pf.file = cur.file;
             pf.line = cur.line;
-            pf.impact_score = (size_changed || align_changed) ? 90u : 45u;
+            pf.impact_score = (size_changed || align_changed || is_marked_stable) ? 95u : 45u;
             pf.detail = detail.str();
             pf.recommendation =
                 "Verify shared-library ABI compatibility, bump SONAME if breaking, or update the ABI baseline.";
