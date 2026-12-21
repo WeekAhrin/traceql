@@ -2,6 +2,9 @@
 
 #include "traceql_analysis/perf_analyzer.h"
 #include "traceql_base/traceql_config.h"
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+#include "traceql_codegen/codegen_deps.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -37,5 +40,10 @@ namespace traceql {
     [[nodiscard]] RailStep makeFindingsRailStep(std::string label, const std::vector<PerfFinding> &findings,
                                                 size_t scope_units, const ScoringConfig &sc,
                                                 std::string_view clean_detail, std::string_view extra_suffix = {});
+
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+    /// @brief Formats the non-compact `libs` / `confirm` / `dropped` / `imports` detail lines under `├─ deps`.
+    void printBinaryDepsDetail(const BinaryDependencyInfo &bin_deps, const ReconciledDepsResult &reconciled);
+#endif
 
 } // namespace traceql

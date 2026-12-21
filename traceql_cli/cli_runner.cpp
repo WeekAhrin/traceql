@@ -297,6 +297,10 @@ namespace traceql {
 #endif
         }
 
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+        BinaryDependencyInfo bin_deps_summary;
+        ReconciledDepsResult reconciled_deps_summary;
+#endif
         if (!opts.analyze_binary_path.empty()) {
 #if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
             std::error_code ec;
@@ -323,14 +327,15 @@ namespace traceql {
             for (auto &pf : cres.findings) {
                 report.perf_findings.push_back(std::move(pf));
             }
-            const BinaryDependencyInfo bin_deps = extractBinaryDependencies(bp);
-            if (bin_deps.tool_available && (!bin_deps.needed_libs.empty() || !bin_deps.imported_symbols.empty())) {
-                const ReconciledDepsResult rec = reconcileExternalDeps(aggregator.records(), bin_deps);
-                std::string dep_det = std::to_string(bin_deps.needed_libs.size()) + " libs, " +
-                                      std::to_string(bin_deps.imported_symbols.size()) + " imports";
+            bin_deps_summary = extractBinaryDependencies(bp);
+            if (bin_deps_summary.tool_available &&
+                (!bin_deps_summary.needed_libs.empty() || !bin_deps_summary.imported_symbols.empty())) {
+                reconciled_deps_summary = reconcileExternalDeps(aggregator.records(), bin_deps_summary);
+                std::string dep_det = std::to_string(bin_deps_summary.needed_libs.size()) + " libs, " +
+                                      std::to_string(bin_deps_summary.imported_symbols.size()) + " imports";
                 if (!aggregator.records().empty()) {
-                    dep_det += " (" + std::to_string(rec.confirmed.size()) + " ast-confirmed, " +
-                               std::to_string(rec.eliminated_in_link.size()) + " dropped)";
+                    dep_det += " (" + std::to_string(reconciled_deps_summary.confirmed.size()) + " ast-confirmed, " +
+                               std::to_string(reconciled_deps_summary.eliminated_in_link.size()) + " dropped)";
                 }
                 RailStep dep_step;
                 dep_step.label = "deps";
@@ -498,6 +503,11 @@ namespace traceql {
         for (const auto &step : rail_steps) {
             std::cout << formatRailRow(step.label, step.score, step.status, step.detail, rail_ansi, false);
         }
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+        if (!opts.compact) {
+            printBinaryDepsDetail(bin_deps_summary, reconciled_deps_summary);
+        }
+#endif
         if (!opts.compact && !collected_hotspots.empty()) {
             uint64_t total_ns_all = 0;
             for (const auto &h : collected_hotspots) {
@@ -544,9 +554,9 @@ namespace traceql {
                 if (nl != std::string::npos) {
                     term.erase(0, nl + 1);
                 }
-                const size_t done_pos = term.rfind("\n\xe2\x94\x94\xe2\x94\x80 ");
-                if (done_pos != std::string::npos) {
-                    term.erase(done_pos + 1);
+                const size_t done_pos = term.rfind("\xe2\x94\x94\xe2\x94\x80 ");
+                if (done_pos != std::string::npos && (done_pos == 0 || term[done_pos - 1] == '\n')) {
+                    term.erase(done_pos);
                 }
             }
             std::cout << term;

@@ -1,5 +1,7 @@
 #include "traceql_cli/cli_rail.h"
 
+#include <iostream>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -133,5 +135,69 @@ namespace traceql {
         step.detail = det.str();
         return step;
     }
+
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+    void printBinaryDepsDetail(const BinaryDependencyInfo &bin_deps, const ReconciledDepsResult &reconciled) {
+        if (!bin_deps.tool_available || (bin_deps.needed_libs.empty() && bin_deps.imported_symbols.empty())) {
+            return;
+        }
+        if (!bin_deps.needed_libs.empty()) {
+            std::cout << "\xe2\x94\x82   libs:    ";
+            for (size_t i = 0; i < bin_deps.needed_libs.size(); ++i) {
+                if (i > 0) {
+                    std::cout << ", ";
+                }
+                std::cout << bin_deps.needed_libs[i];
+            }
+            std::cout << "\n";
+        }
+        if (!reconciled.confirmed.empty()) {
+            const size_t limit = std::min<size_t>(10, reconciled.confirmed.size());
+            std::cout << "\xe2\x94\x82   confirm: ";
+            for (size_t i = 0; i < limit; ++i) {
+                if (i > 0) {
+                    std::cout << ", ";
+                }
+                const auto &c = reconciled.confirmed[i];
+                std::cout << c.symbol;
+                if (!c.file.empty() && c.line > 0) {
+                    std::cout << " (" << c.file << ":" << c.line << ")";
+                }
+            }
+            if (reconciled.confirmed.size() > limit) {
+                std::cout << " (+" << (reconciled.confirmed.size() - limit) << " more)";
+            }
+            std::cout << "\n";
+        }
+        if (!reconciled.eliminated_in_link.empty()) {
+            const size_t limit = std::min<size_t>(10, reconciled.eliminated_in_link.size());
+            std::cout << "\xe2\x94\x82   dropped: ";
+            for (size_t i = 0; i < limit; ++i) {
+                if (i > 0) {
+                    std::cout << ", ";
+                }
+                std::cout << reconciled.eliminated_in_link[i].symbol;
+            }
+            if (reconciled.eliminated_in_link.size() > limit) {
+                std::cout << " (+" << (reconciled.eliminated_in_link.size() - limit) << " more)";
+            }
+            std::cout << "\n";
+        }
+        if (!bin_deps.imported_symbols.empty()) {
+            const size_t limit = std::min<size_t>(12, bin_deps.imported_symbols.size());
+            std::cout << "\xe2\x94\x82   imports: ";
+            for (size_t i = 0; i < limit; ++i) {
+                if (i > 0) {
+                    std::cout << ", ";
+                }
+                std::cout << bin_deps.imported_symbols[i];
+            }
+            if (bin_deps.imported_symbols.size() > limit) {
+                std::cout << " (+" << (bin_deps.imported_symbols.size() - limit) << " more)";
+            }
+            std::cout << "\n";
+        }
+    }
+#endif
 
 } // namespace traceql
