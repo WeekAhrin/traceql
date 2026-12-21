@@ -57,6 +57,8 @@ namespace traceql {
         std::string write_baseline_path;
         std::string analyze_shaders_path;
         std::string analyze_binary_path;
+        std::string project_build_dir;
+        bool freestanding_check = false;
         bool cpu_only = false;
         bool gpu_only = false;
         bool init_mode = false;

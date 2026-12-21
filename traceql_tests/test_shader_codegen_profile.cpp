@@ -249,6 +249,15 @@ TEST(CodegenAnalyzerTest, ParsesReadelfDepsAndReconcilesAstCalls) {
     EXPECT_EQ(grouped.unused_libs[0], "libunused.so.1");
     ASSERT_EQ(grouped.unresolved_imports.size(), 1u);
     EXPECT_EQ(grouped.unresolved_imports[0], "__gmon_start__");
+
+    // Verify project vs external classification using a build directory prefix.
+    grouped.libs_by_name[0].resolved_path = "/tmp/myproj/build/libproj.so";
+    grouped.libs_by_name[1].resolved_path = "/lib64/libm.so.6";
+    classifyLibOrigins(grouped, "/tmp/myproj/build");
+    EXPECT_EQ(grouped.libs_by_name[0].origin, DepOrigin::ProjectShared);
+    EXPECT_EQ(grouped.libs_by_name[1].origin, DepOrigin::External);
+    EXPECT_EQ(grouped.project_lib_count, 1u);
+    EXPECT_EQ(grouped.external_lib_count, 2u);
 }
 #endif
 

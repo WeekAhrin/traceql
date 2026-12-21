@@ -235,7 +235,45 @@ namespace traceql {
         }
     }
 
-    BinaryDependencyInfo extractBinaryDependencies(const std::filesystem::path &binary_path) {
+    void classifyLibOrigins(BinaryDependencyInfo &info, const std::filesystem::path &project_build_dir) {
+        info.project_lib_count = 0;
+        info.external_lib_count = 0;
+        info.external_import_count = 0;
+
+        std::string canonical_build_prefix;
+        if (!project_build_dir.empty()) {
+            std::error_code ec;
+            const std::filesystem::path norm = std::filesystem::weakly_canonical(project_build_dir, ec);
+            if (!ec) {
+                canonical_build_prefix = norm.generic_string();
+                if (!canonical_build_prefix.empty() && canonical_build_prefix.back() != '/') {
+                    canonical_build_prefix.push_back('/');
+                }
+            }
+        }
+
+        for (auto &lib : info.libs_by_name) {
+            bool is_project = false;
+            if (!canonical_build_prefix.empty() && !lib.resolved_path.empty()) {
+                std::error_code ec;
+                const std::string lib_norm = std::filesystem::weakly_canonical(lib.resolved_path, ec).generic_string();
+                if (!ec && lib_norm.rfind(canonical_build_prefix, 0) == 0) {
+                    is_project = true;
+                }
+            }
+            if (is_project) {
+                lib.origin = DepOrigin::ProjectShared;
+                ++info.project_lib_count;
+            } else {
+                lib.origin = DepOrigin::External;
+                ++info.external_lib_count;
+                info.external_import_count += lib.symbols.size();
+            }
+        }
+    }
+
+    BinaryDependencyInfo extractBinaryDependencies(const std::filesystem::path &binary_path,
+                                                   const std::filesystem::path &project_build_dir) {
         BinaryDependencyInfo info;
         const std::string quoted_bin = shellQuote(binary_path.string());
 
@@ -272,6 +310,7 @@ namespace traceql {
                     }
                 }
                 groupImportsByLibrary(info, ldd_paths, sym_to_lib);
+                classifyLibOrigins(info, project_build_dir);
                 return info;
             }
         }

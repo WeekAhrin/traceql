@@ -142,8 +142,14 @@ namespace traceql {
             return;
         }
         if (!bin_deps.libs_by_name.empty()) {
+            if (bin_deps.internal_defined_count > 0) {
+                std::cout << "\xe2\x94\x82   internal: " << bin_deps.internal_defined_count
+                          << " defined funcs (.o / static)\n";
+            }
             for (const auto &lib : bin_deps.libs_by_name) {
-                std::cout << "\xe2\x94\x82   " << lib.soname;
+                const char *origin_tag =
+                    (lib.origin == DepOrigin::ProjectShared) ? " [project]" : " [external]";
+                std::cout << "\xe2\x94\x82   " << lib.soname << origin_tag;
                 if (!lib.resolved_path.empty()) {
                     std::cout << " (" << lib.resolved_path << ")";
                 }

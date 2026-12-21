@@ -52,6 +52,8 @@ namespace traceql {
                   << "  --auto-trace                           Enable -mllvm -traceql-auto-trace (with --with-ir)\n"
                   << "  --analyze-shaders <file|dir>           Analyze SPIR-V, GLSL/HLSL/Metal/WGSL, or bgfx shaders\n"
                   << "  --analyze-binary <file>                Analyze machine-code disassembly via llvm-objdump/objdump\n"
+                 << "  --project-build-dir <dir>              Classify shared libs inside <dir> as [project] vs [external]\n"
+                 << "  --freestanding-check                   Emit deps/external-runtime-dep for any external shared lib\n"
                   << "  --filter <regex>                       Regex to include only matching TU file paths\n"
                   << "  --exclude <regex>                      Regex to exclude matching TU file paths\n"
                   << "  --jobs <N>                             Parallel worker threads (default: hardware concurrency)\n\n"
@@ -473,6 +475,16 @@ namespace traceql {
                     return false;
                 }
                 opts.analyze_binary_path = std::string(value);
+            } else if (flag == "--project-build-dir") {
+                if (!needValue())
+                    return false;
+                if (value.empty()) {
+                    error_out = "missing value for --project-build-dir";
+                    return false;
+                }
+                opts.project_build_dir = std::string(value);
+            } else if (flag == "--freestanding-check") {
+                opts.freestanding_check = true;
             } else if (arg.starts_with("-")) {
                 error_out = "unknown option: " + std::string(arg);
                 return false;

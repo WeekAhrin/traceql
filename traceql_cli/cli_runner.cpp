@@ -327,12 +327,19 @@ namespace traceql {
             for (auto &pf : cres.findings) {
                 report.perf_findings.push_back(std::move(pf));
             }
-            bin_deps_summary = extractBinaryDependencies(bp);
+            bin_deps_summary = extractBinaryDependencies(bp, opts.project_build_dir);
             if (bin_deps_summary.tool_available &&
                 (!bin_deps_summary.needed_libs.empty() || !bin_deps_summary.imported_symbols.empty())) {
                 reconciled_deps_summary = reconcileExternalDeps(aggregator.records(), bin_deps_summary);
-                std::string dep_det = std::to_string(bin_deps_summary.needed_libs.size()) + " libs, " +
-                                      std::to_string(bin_deps_summary.imported_symbols.size()) + " imports";
+                std::string dep_det;
+                if (!opts.project_build_dir.empty()) {
+                    dep_det = std::to_string(bin_deps_summary.project_lib_count) + " project, " +
+                              std::to_string(bin_deps_summary.external_lib_count) + " external libs, " +
+                              std::to_string(bin_deps_summary.imported_symbols.size()) + " imports";
+                } else {
+                    dep_det = std::to_string(bin_deps_summary.needed_libs.size()) + " libs, " +
+                              std::to_string(bin_deps_summary.imported_symbols.size()) + " imports";
+                }
                 if (!bin_deps_summary.unused_libs.empty()) {
                     dep_det += " (" + std::to_string(bin_deps_summary.unused_libs.size()) + " unused)";
                 }
@@ -344,6 +351,23 @@ namespace traceql {
                 dep_step.label = "deps";
                 dep_step.score = 100;
                 dep_step.status = "ok";
+                if (opts.freestanding_check && bin_deps_summary.external_lib_count > 0) {
+                    PerfFinding fs_pf;
+                    fs_pf.category = PerfCategory::L1L3Locality;
+                    fs_pf.severity = PerfSeverity::High;
+                    fs_pf.rule_id = "deps/external-runtime-dep";
+                    fs_pf.title = "External shared library dependency in freestanding mode";
+                    fs_pf.file = opts.analyze_binary_path;
+                    fs_pf.function_or_type = bp.filename().string();
+                    fs_pf.impact_score = 50;
+                    fs_pf.detail = std::to_string(bin_deps_summary.external_lib_count) +
+                                   " external shared lib(s) linked (" +
+                                   std::to_string(bin_deps_summary.external_import_count) + " direct imports).";
+                    fs_pf.recommendation =
+                        "Remove external library calls or link statically / -Wl,--as-needed to stay freestanding.";
+                    report.perf_findings.push_back(std::move(fs_pf));
+                    dep_step.status = "warn";
+                }
                 dep_step.detail = std::move(dep_det);
                 rail_steps.push_back(std::move(dep_step));
             }
