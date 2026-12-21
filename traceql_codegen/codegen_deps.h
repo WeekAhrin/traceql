@@ -65,6 +65,9 @@ namespace traceql {
     // Parses output of `otool -L` and `nm -u` (macOS Mach-O).
     [[nodiscard]] BinaryDependencyInfo parseMachODeps(std::string_view otool_text, std::string_view nm_text);
 
+    // Parses output of `llvm-objdump -p` (Windows PE/COFF import tables).
+    [[nodiscard]] BinaryDependencyInfo parsePeDeps(std::string_view objdump_text);
+
     // Groups `imported_symbols` by their defining `DT_NEEDED` library using `sym_to_lib`.
     void groupImportsByLibrary(BinaryDependencyInfo &info,
                                const std::unordered_map<std::string, std::string> &ldd_paths,
@@ -81,5 +84,9 @@ namespace traceql {
     // Cross-checks AST call-site candidates against actual linker imports.
     [[nodiscard]] ReconciledDepsResult reconcileExternalDeps(const std::vector<CallPatternRecord> &ast_calls,
                                                              const BinaryDependencyInfo &bin_deps);
+
+    // Serializes `BinaryDependencyInfo` + reconciliation summary to a JSON string (object body).
+    [[nodiscard]] std::string formatBinaryDepsJson(const BinaryDependencyInfo &info,
+                                                     const ReconciledDepsResult &reconciled);
 
 } // namespace traceql

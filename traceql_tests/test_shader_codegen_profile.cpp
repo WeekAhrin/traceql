@@ -258,6 +258,30 @@ TEST(CodegenAnalyzerTest, ParsesReadelfDepsAndReconcilesAstCalls) {
     EXPECT_EQ(grouped.libs_by_name[1].origin, DepOrigin::External);
     EXPECT_EQ(grouped.project_lib_count, 1u);
     EXPECT_EQ(grouped.external_lib_count, 2u);
+
+    // Verify Windows PE import table parser (llvm-objdump -p format).
+    const std::string_view pe_txt =
+        "The Import Tables:\n"
+        "    DLL Name: KERNEL32.dll\n"
+        "    vma:  Hint/Ord Member-Name Bound-To\n"
+        "    1234  0123  VirtualAlloc\n"
+        "    1238  0456  GetProcAddress\n"
+        "    DLL Name: msvcrt.dll\n"
+        "    2000  0012  malloc\n";
+    const BinaryDependencyInfo pe_deps = parsePeDeps(pe_txt);
+    ASSERT_EQ(pe_deps.needed_libs.size(), 2u);
+    EXPECT_EQ(pe_deps.needed_libs[0], "KERNEL32.dll");
+    EXPECT_EQ(pe_deps.needed_libs[1], "msvcrt.dll");
+    ASSERT_EQ(pe_deps.imported_symbols.size(), 3u);
+    EXPECT_EQ(pe_deps.libs_by_name[0].symbols.size(), 2u);
+    EXPECT_EQ(pe_deps.libs_by_name[1].symbols[0], "malloc");
+
+    // Verify structured JSON serialization for CI --emit-report.
+    const std::string deps_json = formatBinaryDepsJson(grouped, reconciled);
+    EXPECT_NE(deps_json.find("\"project_lib_count\": 1"), std::string::npos);
+    EXPECT_NE(deps_json.find("\"external_lib_count\": 2"), std::string::npos);
+    EXPECT_NE(deps_json.find("\"unused_libs\""), std::string::npos);
+    EXPECT_NE(deps_json.find("\"libunused.so.1\""), std::string::npos);
 }
 #endif
 

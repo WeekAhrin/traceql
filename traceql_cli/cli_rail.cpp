@@ -1,6 +1,7 @@
 #include "traceql_cli/cli_rail.h"
 
 #include <iostream>
+#include <unordered_map>
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +143,19 @@ namespace traceql {
             return;
         }
         if (!bin_deps.libs_by_name.empty()) {
+            std::unordered_map<std::string, std::string> sym_loc;
+            for (const auto &c : reconciled.confirmed) {
+                if (c.file.empty() || c.line == 0) {
+                    continue;
+                }
+                const std::string loc = c.file + ":" + std::to_string(c.line);
+                if (!c.symbol.empty()) {
+                    sym_loc.emplace(c.symbol, loc);
+                }
+                if (!c.mangled_symbol.empty()) {
+                    sym_loc.emplace(c.mangled_symbol, loc);
+                }
+            }
             if (bin_deps.internal_defined_count > 0) {
                 std::cout << "\xe2\x94\x82   internal: " << bin_deps.internal_defined_count
                           << " defined funcs (.o / static)\n";
@@ -165,6 +179,9 @@ namespace traceql {
                         std::cout << ", ";
                     }
                     std::cout << lib.symbols[i];
+                    if (auto lit = sym_loc.find(lib.symbols[i]); lit != sym_loc.end()) {
+                        std::cout << " (" << lit->second << ")";
+                    }
                 }
                 if (lib.symbols.size() > limit) {
                     std::cout << " (+" << (lib.symbols.size() - limit) << " more)";
@@ -243,6 +260,17 @@ namespace traceql {
                 std::cout << " (+" << (reconciled.eliminated_in_link.size() - limit) << " more)";
             }
             std::cout << "\n";
+        }
+    }
+
+    void appendDepsJsonField(std::string &json_out, const BinaryDependencyInfo &bin_deps,
+                             const ReconciledDepsResult &reconciled) {
+        if (!bin_deps.tool_available) {
+            return;
+        }
+        const size_t close = json_out.rfind('}');
+        if (close != std::string::npos) {
+            json_out.insert(close, ",\n  \"deps\": " + formatBinaryDepsJson(bin_deps, reconciled) + "\n");
         }
     }
 #endif

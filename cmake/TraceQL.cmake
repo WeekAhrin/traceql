@@ -107,7 +107,7 @@ function(traceql_attach TARGET_NAME)
         return()
     endif()
 
-    set(_options ENABLE_IR ENABLE_AST POST_BUILD CTEST PROFILE_RUN VERBOSE)
+    set(_options ENABLE_IR ENABLE_AST POST_BUILD CTEST PROFILE_RUN VERBOSE WERROR_DEPS FREESTANDING_CHECK)
     set(_one_value CONFIG BASELINE REPORT HOT_FILTER PROFILE_ARGS PROFILE_MODE PROFILE_TIMEOUT)
     set(_multi_value SHADERS EXTRA_ARGS)
     cmake_parse_arguments(TQ "${_options}" "${_one_value}" "${_multi_value}" ${ARGN})
@@ -151,6 +151,11 @@ function(traceql_attach TARGET_NAME)
                 "-fplugin=${_tq_ast_so}"
                 "SHELL:-Xclang -add-plugin -Xclang traceql"
             )
+            if(TQ_WERROR_DEPS)
+                target_compile_options("${TARGET_NAME}" PRIVATE
+                    "SHELL:-Xclang -plugin-arg-traceql -Xclang --Werror=deps/external"
+                )
+            endif()
             message(STATUS "TraceQL: AST plugin attached to '${TARGET_NAME}'")
         elseif(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             message(STATUS "TraceQL: ENABLE_AST skipped for '${TARGET_NAME}' (requires Clang; compiler is ${CMAKE_CXX_COMPILER_ID})")
@@ -218,6 +223,9 @@ function(traceql_attach TARGET_NAME)
                 list(APPEND _pb_args "--analyze-binary" "$<TARGET_FILE:${TARGET_NAME}>")
             endif()
             list(APPEND _pb_args "--project-build-dir" "${CMAKE_BINARY_DIR}")
+            if(TQ_FREESTANDING_CHECK)
+                list(APPEND _pb_args "--freestanding-check")
+            endif()
             if(EXISTS "${CMAKE_BINARY_DIR}/compile_commands.json")
                 list(APPEND _pb_args "--compile-commands" "${CMAKE_BINARY_DIR}/compile_commands.json")
             endif()
@@ -299,6 +307,11 @@ function(traceql_attach_gtest TARGET_NAME)
                 "-fplugin=${_tq_ast_so}"
                 "SHELL:-Xclang -add-plugin -Xclang traceql"
             )
+            if(TQ_WERROR_DEPS)
+                target_compile_options("${TARGET_NAME}" PRIVATE
+                    "SHELL:-Xclang -plugin-arg-traceql -Xclang --Werror=deps/external"
+                )
+            endif()
         endif()
     endif()
 

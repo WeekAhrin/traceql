@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -194,6 +195,58 @@ namespace traceql {
         return info;
     }
 
+    BinaryDependencyInfo parsePeDeps(std::string_view objdump_text) {
+        BinaryDependencyInfo info;
+        std::unordered_set<std::string> seen_libs;
+        std::unordered_set<std::string> seen_syms;
+        std::string current_dll;
+        ResolvedLibDeps *current_lib = nullptr;
+
+        std::istringstream iss{std::string(objdump_text)};
+        std::string line;
+        while (std::getline(iss, line)) {
+            const std::string_view sv = trimView(line);
+            if (sv.rfind("DLL Name:", 0) == 0) {
+                current_dll = std::string(trimView(sv.substr(9)));
+                if (!current_dll.empty()) {
+                    pushUnique(info.needed_libs, seen_libs, current_dll);
+                    ResolvedLibDeps entry;
+                    entry.soname = current_dll;
+                    info.libs_by_name.push_back(std::move(entry));
+                    current_lib = &info.libs_by_name.back();
+                } else {
+                    current_lib = nullptr;
+                }
+                continue;
+            }
+            if (current_lib == nullptr || sv.empty()) {
+                continue;
+            }
+            // llvm-objdump -p import line format:
+            //   <hint/ord>  <name>  (or 0x... 0x... <name>)
+            if (sv.find("vma:") != std::string_view::npos || sv.find("Hint/Ord") != std::string_view::npos ||
+                sv.find("Member") != std::string_view::npos || sv.find("Import Lookup") != std::string_view::npos ||
+                sv.find("Import Address") != std::string_view::npos) {
+                continue;
+            }
+            std::istringstream row{std::string(sv)};
+            std::vector<std::string> tokens;
+            std::string tok;
+            while (row >> tok) {
+                tokens.push_back(std::move(tok));
+            }
+            if (tokens.size() >= 2 && std::isdigit(static_cast<unsigned char>(tokens[0][0]))) {
+                const std::string &sym = tokens.back();
+                if (!sym.empty() && sym != "<none>" && sym.front() != '<') {
+                    const std::string dem = demangleSymbolIfPossible(sym);
+                    pushUnique(info.imported_symbols, seen_syms, sym);
+                    current_lib->symbols.push_back(dem);
+                }
+            }
+        }
+        return info;
+    }
+
     void groupImportsByLibrary(BinaryDependencyInfo &info,
                                const std::unordered_map<std::string, std::string> &ldd_paths,
                                const std::unordered_map<std::string, std::string> &sym_to_lib) {
@@ -324,6 +377,17 @@ namespace traceql {
             return info;
         }
 
+        if (CodegenAnalyzer::isToolAvailable("llvm-objdump")) {
+            const std::string out = captureCommand("llvm-objdump -p " + quoted_bin + " 2>/dev/null");
+            if (out.find("DLL Name:") != std::string::npos) {
+                info = parsePeDeps(out);
+                info.tool_available = true;
+                info.tool_used = "llvm-objdump";
+                classifyLibOrigins(info, project_build_dir);
+                return info;
+            }
+        }
+
         return info;
     }
 
@@ -383,6 +447,43 @@ namespace traceql {
             }
         }
         return result;
+    }
+
+    std::string formatBinaryDepsJson(const BinaryDependencyInfo &info, const ReconciledDepsResult &reconciled) {
+        nlohmann::json libs_arr = nlohmann::json::array();
+        for (const auto &lib : info.libs_by_name) {
+            libs_arr.push_back({
+                {"soname", lib.soname},
+                {"resolved_path", lib.resolved_path},
+                {"origin", lib.origin == DepOrigin::ProjectShared ? "project" : "external"},
+                {"unused", lib.symbols.empty()},
+                {"symbols", lib.symbols},
+            });
+        }
+        nlohmann::json confirmed_arr = nlohmann::json::array();
+        for (const auto &c : reconciled.confirmed) {
+            confirmed_arr.push_back({
+                {"symbol", c.symbol},
+                {"mangled_symbol", c.mangled_symbol},
+                {"library", c.library},
+                {"file", c.file},
+                {"line", c.line},
+            });
+        }
+        nlohmann::json doc = {
+            {"tool_used", info.tool_used},
+            {"internal_defined_count", info.internal_defined_count},
+            {"project_lib_count", info.project_lib_count},
+            {"external_lib_count", info.external_lib_count},
+            {"external_import_count", info.external_import_count},
+            {"needed_libs", info.needed_libs},
+            {"unused_libs", info.unused_libs},
+            {"unresolved_imports", info.unresolved_imports},
+            {"libraries", std::move(libs_arr)},
+            {"ast_confirmed", std::move(confirmed_arr)},
+            {"ast_dropped_count", reconciled.eliminated_in_link.size()},
+        };
+        return doc.dump(2);
     }
 
 } // namespace traceql

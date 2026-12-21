@@ -22,6 +22,8 @@ traceql_attach(my_app
   BASELINE "${CMAKE_CURRENT_SOURCE_DIR}/.traceql/baseline.json"
   ENABLE_IR          # Incremental TraceQLIR.so pass (Clang)
   ENABLE_AST         # Incremental TraceQL.so plugin (Clang)
+  WERROR_DEPS        # Fail compilation on external deps (-Werror=deps/external)
+  FREESTANDING_CHECK # Fail post-build if any [external] shared lib is linked
   PROFILE_RUN        # Run & profile executable after linking
   PROFILE_MODE auto  # auto | trace | perf | none
   PROFILE_TIMEOUT 15 # Guard against hanging GUI/daemon binaries
@@ -84,6 +86,11 @@ cmake -S . -B build-full -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "rules": { "gpu/*": "warn", "cpu/abi/*": "warn" }
 }
 ```
+
+## Dependency Auditing Flags
+
+- CLI: `--project-build-dir <dir>` (classify shared libs inside `<dir>` as `[project]` vs `[external]`), `--freestanding-check` (emit `deps/external-runtime-dep` for any external shared lib), `--emit-report <file.json>` (includes structured `deps` section with `libraries`, `unused_libs`, `unresolved_imports`, `ast_confirmed`).
+- `TraceQL.so` compile-time policy: `--Werror=deps/external`, `--Werror=deps/header-inline`, `--Werror=deps/cpp-abi`, `--Wno-deps/external`, `--Wno-deps/*`, `--Wnote-deps/external`, `--Wdeps/header-inline` (pass via `-Xclang -plugin-arg-traceql -Xclang <flag>` or use `WERROR_DEPS` in `traceql_attach`).
 
 ## Documentation
 

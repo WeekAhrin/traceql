@@ -645,7 +645,11 @@ namespace traceql {
                        endsWithInsensitive(opts.emit_report, ".sarif.json")) {
                 report_content = PerfAnalyzer::toSarifReport(report);
             } else {
-                report_content = PerfAnalyzer::toJsonReport(report) + "\n";
+                std::string json_out = PerfAnalyzer::toJsonReport(report);
+#if !defined(TRACEQL_HAS_CODEGEN_ANALYZER) || TRACEQL_HAS_CODEGEN_ANALYZER
+                appendDepsJsonField(json_out, bin_deps_summary, reconciled_deps_summary);
+#endif
+                report_content = json_out + "\n";
             }
             if (!writeTextFile(opts.emit_report, report_content, "program report")) {
                 return 1;
