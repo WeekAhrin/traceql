@@ -1832,7 +1832,12 @@ namespace traceql {
 
             std::error_code ec;
             const std::filesystem::path cache_dir = std::filesystem::weakly_canonical(opts.cache_dir, ec);
-            TuCache cache(cache_dir.empty() ? std::filesystem::path(opts.cache_dir) : cache_dir);
+            std::filesystem::path resolved_cache_dir =
+                cache_dir.empty() ? std::filesystem::path(opts.cache_dir) : cache_dir;
+            if (resolved_cache_dir.is_relative()) {
+                resolved_cache_dir = std::filesystem::absolute(resolved_cache_dir, ec);
+            }
+            TuCache cache(resolved_cache_dir);
             if (!opts.no_cache) {
                 cache.load();
             }
