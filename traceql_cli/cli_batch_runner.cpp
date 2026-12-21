@@ -337,7 +337,7 @@ namespace traceql {
                                {
                                    "-fsyntax-only",
                                    "-w",
-                                   "-MD",
+                                   "-MMD",
                                    "-MF",
                                    dep_path.string(),
                                    "-Xclang",

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <unordered_set>
 
 namespace traceql {
 
@@ -29,13 +30,40 @@ namespace traceql {
             return true;
         }
 
-        std::string fileStatSig(const std::filesystem::path &p) {
+        // Content-based signature for plugin binaries (avoids full cache invalidation on touch/copy).
+        std::string pluginContentSig(const std::filesystem::path &p) {
+            if (p.empty()) {
+                return "none";
+            }
+            static std::mutex s_mu;
+            static std::unordered_map<std::string, std::string> s_cache;
             uint64_t sz = 0;
             int64_t mtime = 0;
             if (!statFile(p, sz, mtime)) {
                 return p.string() + ":missing";
             }
-            return p.string() + ":" + std::to_string(mtime) + ":" + std::to_string(sz);
+            const std::string stat_key = p.string() + ":" + std::to_string(mtime) + ":" + std::to_string(sz);
+            {
+                std::lock_guard lock(s_mu);
+                if (auto it = s_cache.find(stat_key); it != s_cache.end()) {
+                    return it->second;
+                }
+            }
+            const std::string digest = sha256File(p);
+            const std::string sig = digest.empty() ? stat_key : digest;
+            {
+                std::lock_guard lock(s_mu);
+                s_cache.emplace(stat_key, sig);
+            }
+            return sig;
+        }
+
+        void removeFileQuiet(const std::string &path_str) {
+            if (path_str.empty()) {
+                return;
+            }
+            std::error_code ec;
+            std::filesystem::remove(std::filesystem::path(path_str), ec);
         }
 
     } // namespace
@@ -46,6 +74,7 @@ namespace traceql {
     bool TuCache::load() {
         std::lock_guard lock(mutex_);
         entries_.clear();
+        dep_hash_cache_.clear();
 
         std::error_code ec;
         if (!std::filesystem::is_regular_file(manifest_path_, ec)) {
@@ -67,6 +96,22 @@ namespace traceql {
             return true;
         }
 
+        // Manifest v2 stores a deduplicated `deps_pool` shared across all TU entries.
+        std::unordered_map<std::string, TuDepStamp> pool;
+        if (doc.contains("deps_pool") && doc["deps_pool"].is_object()) {
+            pool.reserve(doc["deps_pool"].size());
+            for (const auto &[dep_path, stamp_json] : doc["deps_pool"].items()) {
+                if (!stamp_json.is_object()) {
+                    continue;
+                }
+                TuDepStamp stamp;
+                stamp.sha256 = stamp_json.value("sha256", "");
+                stamp.size = stamp_json.value("size", uint64_t{0});
+                stamp.mtime_ns = stamp_json.value("mtime_ns", int64_t{0});
+                pool.emplace(dep_path, std::move(stamp));
+            }
+        }
+
         for (const auto &[key, val] : doc["entries"].items()) {
             if (!val.is_object()) {
                 continue;
@@ -79,16 +124,30 @@ namespace traceql {
             entry.ir_json_path = val.value("ir_json_path", "");
             entry.depfile_path = val.value("depfile_path", "");
 
-            if (val.contains("deps") && val["deps"].is_object()) {
-                for (const auto &[dep_path, stamp_json] : val["deps"].items()) {
-                    if (!stamp_json.is_object()) {
-                        continue;
+            if (val.contains("deps")) {
+                if (val["deps"].is_array()) {
+                    // v2 compact format: array of paths referencing `deps_pool`.
+                    for (const auto &dep_item : val["deps"]) {
+                        if (!dep_item.is_string()) {
+                            continue;
+                        }
+                        const std::string dep_path = dep_item.get<std::string>();
+                        if (auto pit = pool.find(dep_path); pit != pool.end()) {
+                            entry.deps.emplace(dep_path, pit->second);
+                        }
                     }
-                    TuDepStamp stamp;
-                    stamp.sha256 = stamp_json.value("sha256", "");
-                    stamp.size = stamp_json.value("size", uint64_t{0});
-                    stamp.mtime_ns = stamp_json.value("mtime_ns", int64_t{0});
-                    entry.deps.emplace(dep_path, std::move(stamp));
+                } else if (val["deps"].is_object()) {
+                    // v1 backward-compatible format: inline map per TU.
+                    for (const auto &[dep_path, stamp_json] : val["deps"].items()) {
+                        if (!stamp_json.is_object()) {
+                            continue;
+                        }
+                        TuDepStamp stamp;
+                        stamp.sha256 = stamp_json.value("sha256", "");
+                        stamp.size = stamp_json.value("size", uint64_t{0});
+                        stamp.mtime_ns = stamp_json.value("mtime_ns", int64_t{0});
+                        entry.deps.emplace(dep_path, std::move(stamp));
+                    }
                 }
             }
             entries_.emplace(key, std::move(entry));
@@ -105,15 +164,20 @@ namespace traceql {
             return false;
         }
 
+        // Write deduplicated v2 manifest with compact JSON (no indentation whitespace).
+        nlohmann::json pool_obj = nlohmann::json::object();
         nlohmann::json entries_obj = nlohmann::json::object();
         for (const auto &[key, entry] : entries_) {
-            nlohmann::json deps_obj = nlohmann::json::object();
+            nlohmann::json deps_arr = nlohmann::json::array();
             for (const auto &[dep_path, stamp] : entry.deps) {
-                deps_obj[dep_path] = {
-                    {"sha256", stamp.sha256},
-                    {"size", stamp.size},
-                    {"mtime_ns", stamp.mtime_ns},
-                };
+                deps_arr.push_back(dep_path);
+                if (!pool_obj.contains(dep_path)) {
+                    pool_obj[dep_path] = {
+                        {"sha256", stamp.sha256},
+                        {"size", stamp.size},
+                        {"mtime_ns", stamp.mtime_ns},
+                    };
+                }
             }
             entries_obj[key] = {
                 {"source_file", entry.source_file},
@@ -121,12 +185,13 @@ namespace traceql {
                 {"ast_json_path", entry.ast_json_path},
                 {"ir_json_path", entry.ir_json_path},
                 {"depfile_path", entry.depfile_path},
-                {"deps", std::move(deps_obj)},
+                {"deps", std::move(deps_arr)},
             };
         }
 
         const nlohmann::json doc = {
-            {"version", 1},
+            {"version", 2},
+            {"deps_pool", std::move(pool_obj)},
             {"entries", std::move(entries_obj)},
         };
 
@@ -135,14 +200,80 @@ namespace traceql {
         if (!out.is_open()) {
             return false;
         }
-        out << doc.dump(2) << '\n';
+        out << doc.dump() << '\n';
         out.close();
         if (!out.good()) {
             return false;
         }
 
         std::filesystem::rename(tmp_path, manifest_path_, ec);
-        return !ec;
+        if (ec) {
+            return false;
+        }
+
+        // Reclaim orphaned files under `tuDir()` not referenced by any live entry.
+        const std::filesystem::path tu_dir = cache_dir_ / "tus";
+        if (std::filesystem::is_directory(tu_dir, ec)) {
+            std::unordered_set<std::string> live_files;
+            live_files.reserve(entries_.size() * 3 + 1);
+            for (const auto &[_, entry] : entries_) {
+                if (!entry.ast_json_path.empty()) {
+                    live_files.insert(std::filesystem::path(entry.ast_json_path).filename().string());
+                }
+                if (!entry.ir_json_path.empty()) {
+                    live_files.insert(std::filesystem::path(entry.ir_json_path).filename().string());
+                }
+                if (!entry.depfile_path.empty()) {
+                    live_files.insert(std::filesystem::path(entry.depfile_path).filename().string());
+                }
+            }
+            for (const auto &it : std::filesystem::directory_iterator(tu_dir, ec)) {
+                if (ec || !it.is_regular_file(ec)) {
+                    continue;
+                }
+                const std::string fname = it.path().filename().string();
+                if (!live_files.contains(fname)) {
+                    std::filesystem::remove(it.path(), ec);
+                    ec.clear();
+                }
+            }
+        }
+        return true;
+    }
+
+    size_t TuCache::pruneOrphans() const {
+        std::lock_guard lock(mutex_);
+        std::error_code ec;
+        const std::filesystem::path tu_dir = cache_dir_ / "tus";
+        if (!std::filesystem::is_directory(tu_dir, ec)) {
+            return 0;
+        }
+        std::unordered_set<std::string> live_files;
+        live_files.reserve(entries_.size() * 3 + 1);
+        for (const auto &[_, entry] : entries_) {
+            if (!entry.ast_json_path.empty()) {
+                live_files.insert(std::filesystem::path(entry.ast_json_path).filename().string());
+            }
+            if (!entry.ir_json_path.empty()) {
+                live_files.insert(std::filesystem::path(entry.ir_json_path).filename().string());
+            }
+            if (!entry.depfile_path.empty()) {
+                live_files.insert(std::filesystem::path(entry.depfile_path).filename().string());
+            }
+        }
+        size_t removed = 0;
+        for (const auto &it : std::filesystem::directory_iterator(tu_dir, ec)) {
+            if (ec || !it.is_regular_file(ec)) {
+                continue;
+            }
+            if (!live_files.contains(it.path().filename().string())) {
+                if (std::filesystem::remove(it.path(), ec)) {
+                    ++removed;
+                }
+                ec.clear();
+            }
+        }
+        return removed;
     }
 
     std::string TuCache::computeCommandHash(std::string_view command, const std::filesystem::path &ast_plugin,
@@ -150,14 +281,14 @@ namespace traceql {
         Sha256 h;
         h.update(command);
         h.update("\0", 1);
-        h.update(fileStatSig(ast_plugin));
+        h.update(pluginContentSig(ast_plugin));
         h.update("\0", 1);
         h.update(with_ir ? "ir=1" : "ir=0");
         h.update("\0", 1);
         h.update(auto_trace ? "at=1" : "at=0");
         if (with_ir && !ir_plugin.empty()) {
             h.update("\0", 1);
-            h.update(fileStatSig(ir_plugin));
+            h.update(pluginContentSig(ir_plugin));
         }
         return h.hexDigest();
     }
@@ -243,6 +374,26 @@ namespace traceql {
         return true;
     }
 
+    TuDepStamp TuCache::computeDepStampLocked(const std::string &dep_str) {
+        if (auto it = dep_hash_cache_.find(dep_str); it != dep_hash_cache_.end()) {
+            return it->second;
+        }
+        const std::filesystem::path p(dep_str);
+        TuDepStamp stamp;
+        uint64_t sz = 0;
+        int64_t mtime = 0;
+        if (!statFile(p, sz, mtime)) {
+            return stamp;
+        }
+        stamp.size = sz;
+        stamp.mtime_ns = mtime;
+        stamp.sha256 = sha256File(p);
+        if (!stamp.sha256.empty()) {
+            dep_hash_cache_.emplace(dep_str, stamp);
+        }
+        return stamp;
+    }
+
     void TuCache::updateEntry(std::string key, std::string source_file, std::string command_hash,
                               std::filesystem::path ast_json, std::filesystem::path ir_json,
                               std::filesystem::path depfile, const std::vector<std::string> &deps) {
@@ -254,17 +405,9 @@ namespace traceql {
         entry.ir_json_path = ir_json.empty() ? std::string{} : ir_json.string();
         entry.depfile_path = depfile.string();
 
+        std::lock_guard lock(mutex_);
         auto recordDep = [&](const std::string &dep_str) {
-            const std::filesystem::path p(dep_str);
-            uint64_t sz = 0;
-            int64_t mtime = 0;
-            if (!statFile(p, sz, mtime)) {
-                return;
-            }
-            TuDepStamp stamp;
-            stamp.size = sz;
-            stamp.mtime_ns = mtime;
-            stamp.sha256 = sha256File(p);
+            TuDepStamp stamp = computeDepStampLocked(dep_str);
             if (!stamp.sha256.empty()) {
                 entry.deps.emplace(dep_str, std::move(stamp));
             }
@@ -277,13 +420,25 @@ namespace traceql {
             }
         }
 
-        std::lock_guard lock(mutex_);
         entries_.insert_or_assign(std::move(key), std::move(entry));
     }
 
     void TuCache::invalidate(const std::string &key) {
-        std::lock_guard lock(mutex_);
-        entries_.erase(key);
+        TuCacheEntry removed_entry;
+        bool found = false;
+        {
+            std::lock_guard lock(mutex_);
+            if (auto it = entries_.find(key); it != entries_.end()) {
+                removed_entry = std::move(it->second);
+                entries_.erase(it);
+                found = true;
+            }
+        }
+        if (found) {
+            removeFileQuiet(removed_entry.ast_json_path);
+            removeFileQuiet(removed_entry.ir_json_path);
+            removeFileQuiet(removed_entry.depfile_path);
+        }
     }
 
 } // namespace traceql

@@ -142,7 +142,7 @@ namespace traceql {
             if (!out.is_open()) {
                 return false;
             }
-            out << doc.dump(2) << '\n';
+            out << doc.dump() << '\n';
             return out.good();
         }
 

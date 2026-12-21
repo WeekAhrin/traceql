@@ -67,14 +67,21 @@ namespace traceql {
                          std::filesystem::path ast_json, std::filesystem::path ir_json,
                          std::filesystem::path depfile, const std::vector<std::string> &deps);
 
-        /// @brief Explicitly invalidates a TU entry.
+        /// @brief Explicitly invalidates a TU entry and removes its cached files from disk.
         void invalidate(const std::string &key);
 
+        /// @brief Removes orphaned `.ast.json`, `.ir.json`, and `.d` files under `tuDir()`.
+        /// @return Number of deleted orphan files.
+        size_t pruneOrphans() const;
+
       private:
+        TuDepStamp computeDepStampLocked(const std::string &dep_str);
+
         std::filesystem::path cache_dir_;
         std::filesystem::path manifest_path_;
         mutable std::mutex mutex_;
         std::unordered_map<std::string, TuCacheEntry> entries_;
+        std::unordered_map<std::string, TuDepStamp> dep_hash_cache_;
     };
 
 } // namespace traceql
