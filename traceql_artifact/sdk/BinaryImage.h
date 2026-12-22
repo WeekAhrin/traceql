@@ -1,6 +1,7 @@
 #pragma once
 
 #include "traceql_artifact/sdk/Artifact.h"
+#include "traceql_artifact/sdk/FileIO.h"
 #include "traceql_artifact/sdk/Hash.h"
 
 #include <cstdint>
@@ -54,6 +55,36 @@ namespace traceql::artifact {
         [[nodiscard]] Format format() const noexcept { return format_; }
         [[nodiscard]] size_t size() const noexcept { return data_.size(); }
         [[nodiscard]] const std::vector<ImageSegment>& segments() const noexcept { return segments_; }
+        [[nodiscard]] std::span<const uint8_t> rawBytes() const noexcept { return data_; }
+        [[nodiscard]] std::span<uint8_t> rawBytesMutable() noexcept { return data_; }
+
+        [[nodiscard]] std::optional<ImageSegment> findSegment(std::string_view name) const {
+            for (const ImageSegment& s : segments_) {
+                if (s.name == name) return s;
+            }
+            return std::nullopt;
+        }
+
+        [[nodiscard]] std::vector<ImageSegment> executableSegments() const {
+            std::vector<ImageSegment> out;
+            for (const ImageSegment& s : segments_) {
+                if (s.name == ".text" || s.name == "__text" || s.name == ".plt" || s.name == "LOAD_X") {
+                    out.push_back(s);
+                }
+            }
+            return out;
+        }
+
+        [[nodiscard]] std::vector<ImageSegment> dataSegments() const {
+            std::vector<ImageSegment> out;
+            for (const ImageSegment& s : segments_) {
+                if (s.name == ".rodata" || s.name == ".data" || s.name == "__const" ||
+                    s.name == "__data" || s.name == ".rdata") {
+                    out.push_back(s);
+                }
+            }
+            return out;
+        }
         [[nodiscard]] bool isBackedByLief() const noexcept {
 #if defined(TRACEQL_HAS_LIEF) && TRACEQL_HAS_LIEF
             return true;
@@ -128,11 +159,7 @@ namespace traceql::artifact {
         }
 
         [[nodiscard]] bool save() const {
-            std::ofstream ofs(path_, std::ios::binary | std::ios::trunc);
-            if (!ofs.is_open())
-                return false;
-            ofs.write(reinterpret_cast<const char*>(data_.data()), static_cast<std::streamsize>(data_.size()));
-            return ofs.good();
+            return writeFileAtomic(path_, data_);
         }
 
       private:

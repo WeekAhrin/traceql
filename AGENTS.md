@@ -5,10 +5,12 @@ TraceQL is a static, LLVM IR, GPU shader, post-codegen, and runtime profiler for
 ## Key Concepts & Modules
 
 - `traceql_base/` — core primitives, Aho-Corasick, fixpoint solver, ELF/PE symbol parsers, `.traceql.json` loader (`traceql_config.{h,cpp}` + `traceql_config_targets.cpp`), `RuleRegistry`, inline suppression scanner.
-- `traceql_analysis/` — behavior classifier, Elastic/Sigma/MalAPI/LOLBAS dataset loaders, taint/points-to/lock/entropy analyzers, `PerfAnalyzer` scoring & reporters.
+- `traceql_analysis/` — behavior classifier, Elastic/Sigma/MalAPI/LOLBAS dataset loaders, taint/points-to/lock/entropy analyzers, `PerfAnalyzer`, plus zero-dep `endian.h`, `crypto_constants.h`, `crypto_heuristics.h`, `crypto_dataset.h` (loads `datasets/crypto/signatures.tqsig` with L1 8 KB bitset + `std::jthread`), and parallel `crypto_scanner.h`.
 - `traceql_patterns/` — AST call-pattern collector, MITRE/Sigma/SARIF emitters, `ProjectAggregator`.
-- `traceql_ir/` — LLVM New Pass Manager pass (`TraceQLIR.so`): ABI, microarch, cache, GPU/SoC, security rules, optional auto-trace/auto-gpu.
+- `traceql_ir/` — LLVM New Pass Manager pass (`TraceQLIR.so`): ABI, microarch, cache, GPU/SoC, security rules, `ir_crypto_rules.{h,cpp}` (endian-aware, `~NOT`, `InlineAsm`, folded/volatile-global exprs, ARX & GF(2⁸) heuristics), optional auto-trace/auto-gpu.
 - `traceql_plugin/` — Clang AST plugin (`TraceQL.so`): struct layout, false sharing, shader literals, taint, and real-time compile-time diagnostic policy (`ast_diag_policy.{h,cpp}` supporting `[-Wdeps/*]`, `--Werror=deps/*`, `--Wno-deps/*`, `--Wdeps/header-inline`).
+- `traceql_artifact/` — post-link Artifact Pipeline (`crypto-finder`, `entropy`, `deps`, `size-budget`, `hardening`, `sbom`, `size-diff`, `alignment`) and modular per-header C++20 SDK (`traceql_artifact/sdk/`: `Artifact.h`, `Diagnostics.h`, `Options.h`, `Analysis.h`, `Pass.h`, `Hash.h`, `BinaryImage.h`, `FileIO.h`, `Endian.h`, `Entropy.h`, `Crypto.h`, `Patcher.h` — NO umbrella header).
+- `datasets/crypto/` — `findcrypt3.rules` + `signsrch.sig` compiled by `build_crypto_dataset.py` into compact deduplicated `signatures.tqsig` (795 unique signatures, ~50 KB).
 - `traceql_shader/` — optional GPU shader analyzer (`TRACEQL_ENABLE_GPU`): SPIR-V (plus optional `SPIRV-Reflect`/`SPIRV-Cross`), GLSL, HLSL, Metal/MSL, WGSL, bgfx `.sc`/`.bin`.
 - `traceql_codegen/` — optional post-codegen analyzer (`TRACEQL_ENABLE_CODEGEN`): `llvm-objdump`/`objdump`/`llvm-mca`, optional `Zydis`/`Capstone`, and real linker dependency auditor (`codegen_deps.{h,cpp}`: ELF `llvm-readelf`+`ldd`, Mach-O `otool`+`nm`, PE `llvm-objdump -p`, `[project]` vs `[external]`, `unused_libs`, JSON `deps` report).
 - `traceql_interpose/` — compile-time call interposition kit (`interpose_config`, `ir_interpose_pass`, `interpose_verifier`, `provider_kit.h`); supports `Direct`, `Proxy` (with `sret`/`byval`/ABI attribute preservation), `Table`, and `[[clang::annotate("traceql::...")]]` tags (`hot`, `cold`, `no_auto_trace`, `force_trace`, `no_alloc`, `no_interpose`, `provider`, `suppress:<rule>`).
@@ -27,6 +29,7 @@ TraceQL is a static, LLVM IR, GPU shader, post-codegen, and runtime profiler for
 3. **Zero-alloc runtime hot path:** Keep `TraceQLRuntime` allocation-free during steady-state tracing.
 4. **No noisy defaults in `TraceQL.so`:** `deps/external` and `deps/cpp-abi` default to `Warning`; `deps/header-inline` defaults to `Off`; `WERROR_DEPS` and `FREESTANDING_CHECK` in `traceql_attach` default to `OFF`.
 5. **Compatibility:** `TraceQLIR.so` must work across `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`.
+6. **Standalone product boundary:** **TraceQL is completely standalone** and must NEVER depend on `tqllvm`. Conversely, the companion fork **`tqllvm`** (Apache-2.0 WITH LLVM-exception fork of `und3ath/xollvm`) integrates tightly with TraceQL via `traceql_artifact/sdk/` and post-link verification passes (`crypto-finder`, `entropy`, `deps`, `alignment`).
 
 ## Config Versioning, Deprecation & Migration Rules
 
