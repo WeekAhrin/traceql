@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -38,26 +40,64 @@ namespace traceql {
 
         [[nodiscard]] std::vector<DatasetHit> scan(std::span<const uint8_t> data,
                                                    size_t max_hits_per_sig = 4) const {
-            std::vector<DatasetHit> hits;
             if (sigs_.empty() || data.size() < 6) {
-                return hits;
+                return {};
             }
-            std::vector<size_t> counts(sigs_.size(), 0);
-            for (size_t i = 0; i + 2 <= data.size(); ++i) {
-                const uint16_t key = static_cast<uint16_t>(data[i]) |
-                                     static_cast<uint16_t>(static_cast<uint16_t>(data[i + 1]) << 8u);
-                for (uint32_t idx = heads_[key]; idx != kEmpty; idx = next_[idx]) {
-                    if (counts[idx] >= max_hits_per_sig) {
+            const uint8_t *ptr = data.data();
+            const size_t n = data.size();
+
+            auto scanRange = [&](size_t begin, size_t end, std::vector<std::pair<size_t, size_t>> &raw_hits) {
+                for (size_t i = begin; i < end; ++i) {
+                    const uint16_t key = static_cast<uint16_t>(ptr[i]) |
+                                         static_cast<uint16_t>(static_cast<uint16_t>(ptr[i + 1]) << 8u);
+                    // L1-resident 8 KB bitset filters out ~98.8% of offsets without touching heads_[key].
+                    if ((bitset_[key >> 6u] & (uint64_t{1} << (key & 63u))) == 0) {
                         continue;
                     }
-                    const auto &sig = sigs_[idx];
-                    const size_t n = sig.bytes.size();
-                    if (i + n <= data.size() &&
-                        std::memcmp(data.data() + i, sig.bytes.data(), n) == 0) {
-                        hits.push_back({sig.name, sig.category, i});
-                        ++counts[idx];
+                    for (uint32_t idx = heads_[key]; idx != kEmpty; idx = next_[idx]) {
+                        const auto &sig = sigs_[idx];
+                        const size_t len = sig.bytes.size();
+                        if (i + len <= n && std::memcmp(ptr + i, sig.bytes.data(), len) == 0) {
+                            raw_hits.emplace_back(i, idx);
+                        }
                     }
                 }
+            };
+
+            const size_t limit = n - 2;
+            const unsigned hw = std::thread::hardware_concurrency();
+            const size_t num_threads = (n >= 512u * 1024u && hw > 1) ? std::min<size_t>(hw, 8u) : 1u;
+
+            std::vector<std::pair<size_t, size_t>> all_raw;
+            if (num_threads <= 1) {
+                scanRange(0, limit, all_raw);
+            } else {
+                std::vector<std::vector<std::pair<size_t, size_t>>> local_hits(num_threads);
+                const size_t chunk = (limit + num_threads - 1) / num_threads;
+                {
+                    std::vector<std::jthread> workers;
+                    workers.reserve(num_threads);
+                    for (size_t t = 0; t < num_threads; ++t) {
+                        const size_t b = t * chunk;
+                        const size_t e = std::min(b + chunk, limit);
+                        if (b >= e) break;
+                        workers.emplace_back([&, t, b, e]() { scanRange(b, e, local_hits[t]); });
+                    }
+                }
+                for (auto &lh : local_hits) {
+                    all_raw.insert(all_raw.end(), lh.begin(), lh.end());
+                }
+                std::sort(all_raw.begin(), all_raw.end());
+            }
+
+            std::vector<DatasetHit> hits;
+            std::vector<size_t> counts(sigs_.size(), 0);
+            for (const auto &[off, idx] : all_raw) {
+                if (counts[idx] >= max_hits_per_sig) {
+                    continue;
+                }
+                ++counts[idx];
+                hits.push_back({sigs_[idx].name, sigs_[idx].category, off});
             }
             return hits;
         }
@@ -66,6 +106,7 @@ namespace traceql {
         static constexpr uint32_t kEmpty = 0xffffffffu;
 
         std::vector<DatasetSignature> sigs_;
+        std::array<uint64_t, 1024> bitset_{};
         std::array<uint32_t, 65536> heads_{};
         std::vector<uint32_t> next_;
 
@@ -127,6 +168,7 @@ namespace traceql {
 
                 const uint16_t key = readU16LE(sig.bytes.data());
                 const uint32_t idx = static_cast<uint32_t>(ds.sigs_.size());
+                ds.bitset_[key >> 6u] |= (uint64_t{1} << (key & 63u));
                 ds.next_.push_back(ds.heads_[key]);
                 ds.heads_[key] = idx;
                 ds.sigs_.push_back(std::move(sig));

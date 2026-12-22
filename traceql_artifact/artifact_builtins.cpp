@@ -466,13 +466,18 @@ namespace traceql {
 
         BuiltinPassResult runCryptoFinderPass(const ArtifactContext &ctx, const nlohmann::json &options) {
             BuiltinPassResult res;
-            std::ifstream ifs(ctx.artifact_path, std::ios::binary);
+            std::ifstream ifs(ctx.artifact_path, std::ios::binary | std::ios::ate);
             if (!ifs.is_open()) {
                 res.ok = false;
                 res.summary = "failed to open artifact for crypto-finder scan";
                 return res;
             }
-            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            const std::streamsize fsz = ifs.tellg();
+            std::vector<uint8_t> bytes(fsz > 0 ? static_cast<size_t>(fsz) : 0u);
+            if (fsz > 0) {
+                ifs.seekg(0, std::ios::beg);
+                ifs.read(reinterpret_cast<char *>(bytes.data()), fsz);
+            }
             const bool check_all_orders = options.value("checkAllOrders", true);
             const bool check_xor_masked = options.value("checkXorMasked", true);
             const bool check_heuristics = options.value("checkHeuristics", true);
