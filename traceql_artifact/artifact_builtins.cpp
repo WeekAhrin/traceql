@@ -1,4 +1,5 @@
 #include "traceql_analysis/crypto_constants.h"
+#include "traceql_analysis/crypto_dataset.h"
 #include "traceql_analysis/crypto_heuristics.h"
 #include "traceql_analysis/entropy_analyzer.h"
 #include "traceql_artifact/artifact_builtins.h"
@@ -10,6 +11,7 @@
 #include <iomanip>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace traceql {
 
@@ -478,10 +480,21 @@ namespace traceql {
 
             const std::vector<CryptoHit> hits =
                 scanCryptoConstants(bytes, 8u, check_all_orders, check_xor_masked);
-            const std::vector<CryptoHeuristicHit> heu_hits =
+            const std::vector<DatasetHit> ds_hits =
+                options.value("useDataset", true) ? CryptoDataset::instance().scan(bytes, 2u)
+                                                  : std::vector<DatasetHit>{};
+            std::vector<CryptoHeuristicHit> heu_hits =
                 check_heuristics ? scanSBoxHeuristics(bytes, 8u) : std::vector<CryptoHeuristicHit>{};
+            if (check_heuristics) {
+                for (const CryptoHeuristicHit &wh : scanWideStridedSBox(bytes, 4u)) {
+                    heu_hits.push_back(wh);
+                }
+            }
 
+            // Deduplicate dataset hits against core signature offsets.
+            std::unordered_set<size_t> core_offsets;
             for (const CryptoHit &h : hits) {
+                core_offsets.insert(h.file_offset);
                 std::ostringstream hex_off;
                 hex_off << "0x" << std::hex << h.file_offset;
                 std::string tag = std::string(endianOrderLabel(h.order));
@@ -499,6 +512,25 @@ namespace traceql {
                     "If unintentional in protected code, replace with a keyed/derived constant.",
                     fail_on_hit ? 45u : 10u));
             }
+            size_t added_ds = 0;
+            for (const DatasetHit &h : ds_hits) {
+                if (core_offsets.count(h.file_offset)) {
+                    continue;
+                }
+                core_offsets.insert(h.file_offset);
+                ++added_ds;
+                std::ostringstream hex_off;
+                hex_off << "0x" << std::hex << h.file_offset;
+                res.findings.push_back(makeArtifactFinding(
+                    fail_on_hit ? PerfSeverity::Medium : PerfSeverity::Info,
+                    "artifact/crypto-dataset",
+                    std::string("Dataset match (") + std::string(h.category) + "): " + std::string(h.name),
+                    ctx.artifact_path,
+                    "Matched dataset signature '" + std::string(h.name) + "' (" + std::string(h.category) +
+                        ") at offset " + hex_off.str() + ".",
+                    "Review matched signature from datasets/crypto/signatures.tqsig.",
+                    fail_on_hit ? 40u : 10u));
+            }
             for (const CryptoHeuristicHit &h : heu_hits) {
                 std::ostringstream hex_off;
                 hex_off << "0x" << std::hex << h.offset;
@@ -511,11 +543,13 @@ namespace traceql {
                     "Inspect for custom/masked/reversed S-Box or lookup table.",
                     fail_on_hit ? 40u : 10u));
             }
-            const size_t total = hits.size() + heu_hits.size();
+            const size_t total = hits.size() + added_ds + heu_hits.size();
             if (fail_on_hit && total > 0) {
                 res.ok = false;
             }
-            res.summary = std::to_string(hits.size()) + " constant(s), " +
+            res.summary = std::to_string(hits.size()) + " core, " +
+                          std::to_string(added_ds) + " dataset (" +
+                          std::to_string(CryptoDataset::instance().size()) + " loaded), " +
                           std::to_string(heu_hits.size()) + " heuristic(s)";
             return res;
         }

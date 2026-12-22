@@ -156,6 +156,46 @@ namespace traceql {
         return hits;
     }
 
+    /// @brief Scans raw binary bytes for AES S-Box stored as wide uint16_t/uint32_t elements
+    ///        (e.g. 63 00 00 00 7c 00 00 00 ...).
+    [[nodiscard]] inline std::vector<CryptoHeuristicHit> scanWideStridedSBox(std::span<const uint8_t> data,
+                                                                             size_t max_hits = 4) {
+        std::vector<CryptoHeuristicHit> hits;
+        const auto &full = crypto_heuristics_data::kAesSboxFull;
+        for (size_t stride : {size_t{2}, size_t{4}}) {
+            const size_t span_len = 16u * stride;
+            if (data.size() < span_len) {
+                continue;
+            }
+            for (size_t i = 0; i + span_len <= data.size() && hits.size() < max_hits; ++i) {
+                if (data[i] != full[0]) {
+                    continue;
+                }
+                bool ok = true;
+                for (size_t k = 0; k < 16 && ok; ++k) {
+                    if (data[i + k * stride] != full[k]) {
+                        ok = false;
+                        break;
+                    }
+                    for (size_t z = 1; z < stride; ++z) {
+                        if (data[i + k * stride + z] != 0) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if (ok) {
+                    hits.push_back({"AES-SBox-Wide",
+                                    stride == 2 ? "AES S-Box stored as uint16_t array"
+                                                : "AES S-Box stored as uint32_t array",
+                                    i});
+                    i += span_len - 1;
+                }
+            }
+        }
+        return hits;
+    }
+
     /// @brief If a raw array consists of fixed-stride (2/4/8 byte LE) elements all < 256,
     ///        packs their low bytes into a dense vector (catches uint32_t/uint16_t S-Boxes).
     [[nodiscard]] inline std::vector<uint8_t> packLowBytesIfNarrow(std::span<const uint8_t> raw,

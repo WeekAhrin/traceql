@@ -260,6 +260,19 @@ namespace traceql {
                            endian::matchesXorDifferential(win, pat)) {
                     matched = true;
                     xor_hit = true;
+                } else if (sig.length == 4 || sig.length == 8) {
+                    // Check bitwise-inverted (~c) immediate constants (e.g. ~0x9e3779b97f4a7c15ULL).
+                    bool inv_match = true;
+                    for (size_t k = 0; k < sig.length; ++k) {
+                        if (win[k] != static_cast<uint8_t>(~pat[k])) {
+                            inv_match = false;
+                            break;
+                        }
+                    }
+                    if (inv_match) {
+                        matched = true;
+                        xor_hit = true;
+                    }
                 }
 
                 if (matched) {

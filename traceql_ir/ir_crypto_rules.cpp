@@ -74,9 +74,10 @@ namespace traceql::ir_internal {
             return std::nullopt;
         }
 
-        // Attempts to fold a shallow tree of constant/shift/or/zext/add into a 64-bit value.
+        // Attempts to fold a shallow tree of constant/shift/or/zext/add/sub/xor
+        // (including loads from global variables with constant initializers, even volatile).
         std::optional<uint64_t> tryFoldSimpleConst(const llvm::Value *V, unsigned depth = 0) {
-            if (depth > 6 || V == nullptr) {
+            if (depth > 8 || V == nullptr) {
                 return std::nullopt;
             }
             if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(V)) {
@@ -85,8 +86,26 @@ namespace traceql::ir_internal {
                 }
                 return std::nullopt;
             }
+            if (const auto *LI = llvm::dyn_cast<llvm::LoadInst>(V)) {
+                if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(LI->getPointerOperand()->stripPointerCasts())) {
+                    if (GV->hasInitializer()) {
+                        if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(GV->getInitializer())) {
+                            if (CI->getBitWidth() <= 64) {
+                                return CI->getZExtValue();
+                            }
+                        }
+                    }
+                }
+                return std::nullopt;
+            }
             if (const auto *Z = llvm::dyn_cast<llvm::ZExtInst>(V)) {
                 return tryFoldSimpleConst(Z->getOperand(0), depth + 1);
+            }
+            if (const auto *T = llvm::dyn_cast<llvm::TruncInst>(V)) {
+                const auto inner = tryFoldSimpleConst(T->getOperand(0), depth + 1);
+                if (!inner) return std::nullopt;
+                const unsigned bw = T->getType()->getIntegerBitWidth();
+                return (bw >= 64) ? *inner : (*inner & ((uint64_t{1} << bw) - 1ULL));
             }
             if (const auto *CE = llvm::dyn_cast<llvm::ConstantExpr>(V)) {
                 if (CE->getOpcode() == llvm::Instruction::ZExt) {
@@ -106,6 +125,8 @@ namespace traceql::ir_internal {
                     return (*b < 64) ? std::optional<uint64_t>(*a >> *b) : std::nullopt;
                 case llvm::Instruction::Or:
                     return *a | *b;
+                case llvm::Instruction::And:
+                    return *a & *b;
                 case llvm::Instruction::Add:
                     return *a + *b;
                 case llvm::Instruction::Sub:
@@ -275,10 +296,10 @@ namespace traceql::ir_internal {
                         else rotr_amounts.insert(*amt);
                     }
 
-                    // Fold split/constructed constants (hi<<32 | lo, add/sub, shl|or).
+                    // Fold split/constructed constants (hi<<32 | lo, add/sub, shl|or, xor).
                     const unsigned op = I.getOpcode();
                     if (op == llvm::Instruction::Or || op == llvm::Instruction::Add ||
-                        op == llvm::Instruction::Sub) {
+                        op == llvm::Instruction::Sub || op == llvm::Instruction::Xor) {
                         if (auto folded = tryFoldSimpleConst(&I)) {
                             const unsigned bw = I.getType()->isIntegerTy() ? I.getType()->getIntegerBitWidth() : 64u;
                             if (bw >= 32) {
