@@ -204,6 +204,19 @@ namespace traceql::artifact {
         return 0;
     }
 
+    /// @brief Constant-free keyed rolling mixer (zero FNV/CRC/XXH/SplitMix/PCG magic constants).
+    ///        Derives its multiplier and shift purely from runtime `seed` / `key`.
+    [[nodiscard]] inline uint64_t keyedMix64(const uint8_t* data, size_t len, uint64_t seed) noexcept {
+        const uint64_t mult = ((seed ^ (seed >> 17)) * ((seed << 5) | 1ULL)) | 1ULL;
+        const unsigned shift = 11u + static_cast<unsigned>(seed & 15u);
+        uint64_t acc = seed;
+        for (size_t i = 0; i < len; ++i) {
+            uint64_t mixed = (acc ^ static_cast<uint64_t>(data[i])) * mult;
+            acc = mixed ^ (mixed >> shift);
+        }
+        return acc;
+    }
+
     [[nodiscard]] inline std::string toHex64(uint64_t v) {
         char buf[17]{};
         std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(v));

@@ -528,6 +528,12 @@ namespace traceql::ir_internal {
                     reportCryptoConst(GV.getName().str(), cname, val, ctx.M.getSourceFileName(), 0u);
                 }
             }
+        } else if (const auto *CDS = llvm::dyn_cast<llvm::ConstantDataSequential>(GV.getInitializer())) {
+            const llvm::StringRef raw = CDS->getRawDataValues();
+            const std::span<const uint8_t> sp(reinterpret_cast<const uint8_t *>(raw.data()), raw.size());
+            for (const CryptoHit &h : scanCryptoConstants(sp, 1u)) {
+                reportCryptoConst(GV.getName().str(), h.name, 0u, ctx.M.getSourceFileName(), 0u);
+            }
         }
     }
     for (const llvm::Function &F : ctx.M) {
