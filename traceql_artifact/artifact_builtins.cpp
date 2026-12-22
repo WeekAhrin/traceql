@@ -1,3 +1,4 @@
+#include "traceql_analysis/crypto_constants.h"
 #include "traceql_analysis/entropy_analyzer.h"
 #include "traceql_artifact/artifact_builtins.h"
 #include "traceql_artifact/sdk/BinaryImage.h"
@@ -460,6 +461,38 @@ namespace traceql {
             return res;
         }
 
+        BuiltinPassResult runCryptoFinderPass(const ArtifactContext &ctx, const nlohmann::json &options) {
+            BuiltinPassResult res;
+            std::ifstream ifs(ctx.artifact_path, std::ios::binary);
+            if (!ifs.is_open()) {
+                res.ok = false;
+                res.summary = "failed to open artifact for crypto-finder scan";
+                return res;
+            }
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            const std::vector<CryptoHit> hits = scanCryptoConstants(bytes);
+            const bool fail_on_hit = options.value("failOnHit", false);
+
+            for (const CryptoHit &h : hits) {
+                std::ostringstream hex_off;
+                hex_off << "0x" << std::hex << h.file_offset;
+                res.findings.push_back(makeArtifactFinding(
+                    fail_on_hit ? PerfSeverity::Medium : PerfSeverity::Info,
+                    "artifact/crypto-constant",
+                    std::string("Known ") + std::string(h.category) + " constant: " + std::string(h.name),
+                    ctx.artifact_path,
+                    "Matched '" + std::string(h.name) + "' (" + std::string(h.category) + ") at offset " +
+                        hex_off.str() + ".",
+                    "If unintentional in protected code, replace with a keyed/derived constant.",
+                    fail_on_hit ? 45u : 10u));
+            }
+            if (fail_on_hit && !hits.empty()) {
+                res.ok = false;
+            }
+            res.summary = std::to_string(hits.size()) + " known crypto/hash constant(s)";
+            return res;
+        }
+
     } // namespace
 
     BuiltinPassResult runBuiltinArtifactPass(const std::string &use_name, const ArtifactContext &ctx,
@@ -484,6 +517,9 @@ namespace traceql {
         }
         if (use_name == "entropy") {
             return runEntropyPass(ctx, options);
+        }
+        if (use_name == "crypto-finder") {
+            return runCryptoFinderPass(ctx, options);
         }
         BuiltinPassResult res;
         res.ok = false;

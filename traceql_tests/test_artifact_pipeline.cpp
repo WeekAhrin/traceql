@@ -1,3 +1,4 @@
+#include "traceql_analysis/crypto_constants.h"
 #include "traceql_artifact/artifact_builtins.h"
 #include "traceql_artifact/artifact_pipeline.h"
 
@@ -134,6 +135,26 @@ namespace traceql::test {
         EXPECT_FALSE(pe_res.ok);
         ASSERT_EQ(pe_res.findings.size(), 1u);
         EXPECT_EQ(pe_res.findings[0].rule_id, "artifact/pe-invalid-file-align");
+    }
+
+    TEST(ArtifactPipelineTest, CryptoFinderDetectsKnownConstants) {
+        EXPECT_EQ(identifyKnownCryptoConstant(0x100000001b3ULL), "FNV1a-64-Prime");
+        EXPECT_EQ(identifyKnownCryptoConstant(0xedb88320ULL), "CRC32-IEEE");
+        EXPECT_TRUE(identifyKnownCryptoConstant(0x12345678ULL).empty());
+
+        const std::vector<uint8_t> blob = {0x00, 0x00, 0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5,
+                                           0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76, 0x00, 0x00,
+                                           0xb3, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00};
+        const auto hits = scanCryptoConstants(blob);
+        ASSERT_GE(hits.size(), 2u);
+        bool saw_aes = false;
+        bool saw_fnv = false;
+        for (const auto &h : hits) {
+            if (h.name == "AES-SBox") saw_aes = true;
+            if (h.name == "FNV1a-64-Prime") saw_fnv = true;
+        }
+        EXPECT_TRUE(saw_aes);
+        EXPECT_TRUE(saw_fnv);
     }
 
 } // namespace traceql::test
