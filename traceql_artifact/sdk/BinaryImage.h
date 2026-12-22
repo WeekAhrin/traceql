@@ -1,0 +1,203 @@
+#pragma once
+
+#include "traceql_artifact/sdk/Artifact.h"
+
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#if defined(TRACEQL_HAS_LIEF) && TRACEQL_HAS_LIEF
+#include <LIEF/LIEF.hpp>
+#endif
+
+namespace traceql::artifact {
+
+    /// @brief Mapped executable/data segment for VA <-> file-offset translation
+    ///        across ELF (Linux/Android), PE (Windows), and Mach-O (macOS/iOS).
+    struct ImageSegment {
+        uint64_t vaddr{0};
+        uint64_t file_size{0};
+        uint64_t file_offset{0};
+    };
+
+    /// @brief Unified binary reader/patcher exposed by the TraceQL Artifact SDK.
+    ///        Uses LIEF when built with `-DTRACEQL_HAS_LIEF=1`, and otherwise uses
+    ///        a built-in zero-dependency ELF64 / PE32+ / Mach-O 64 segment mapper.
+    class BinaryImage {
+      public:
+        static constexpr uint64_t kFnvPrime64 = 1099511628211ULL;
+
+        [[nodiscard]] static std::optional<BinaryImage> open(const std::string& path) {
+            std::ifstream ifs(path, std::ios::binary);
+            if (!ifs.is_open())
+                return std::nullopt;
+            BinaryImage img;
+            img.path_ = path;
+            img.data_.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            if (!img.parseSegments())
+                return std::nullopt;
+            return img;
+        }
+
+        [[nodiscard]] const std::string& path() const noexcept {
+            return path_;
+        }
+        [[nodiscard]] Format format() const noexcept {
+            return format_;
+        }
+        [[nodiscard]] size_t size() const noexcept {
+            return data_.size();
+        }
+        [[nodiscard]] const std::vector<ImageSegment>& segments() const noexcept {
+            return segments_;
+        }
+
+        [[nodiscard]] uint16_t readU16(size_t off) const noexcept {
+            uint16_t v = 0;
+            if (off + sizeof(v) <= data_.size())
+                std::memcpy(&v, data_.data() + off, sizeof(v));
+            return v;
+        }
+        [[nodiscard]] uint32_t readU32(size_t off) const noexcept {
+            uint32_t v = 0;
+            if (off + sizeof(v) <= data_.size())
+                std::memcpy(&v, data_.data() + off, sizeof(v));
+            return v;
+        }
+        [[nodiscard]] uint64_t readU64(size_t off) const noexcept {
+            uint64_t v = 0;
+            if (off + sizeof(v) <= data_.size())
+                std::memcpy(&v, data_.data() + off, sizeof(v));
+            return v;
+        }
+        void writeU64(size_t off, uint64_t v) noexcept {
+            if (off + sizeof(v) <= data_.size())
+                std::memcpy(data_.data() + off, &v, sizeof(v));
+        }
+
+        [[nodiscard]] std::optional<size_t> vaToOffset(uint64_t va) const noexcept {
+            for (const ImageSegment& s : segments_) {
+                if (va >= s.vaddr && va < s.vaddr + s.file_size)
+                    return static_cast<size_t>(s.file_offset + (va - s.vaddr));
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Computes FNV-1a 64-bit digest over `len` bytes starting at virtual address `va`.
+        [[nodiscard]] std::optional<uint64_t> hashVa(uint64_t va, size_t len, uint64_t seed) const noexcept {
+            const auto off = vaToOffset(va);
+            if (!off || *off + len > data_.size())
+                return std::nullopt;
+            uint64_t acc = seed;
+            for (size_t i = 0; i < len; ++i)
+                acc = (acc ^ data_[*off + i]) * kFnvPrime64;
+            return acc;
+        }
+
+        /// @brief Iterates over every 8-byte-aligned occurrence of `magic` with at least `record_size` bytes left.
+        template <typename Fn>
+        void forEachMagicAligned(uint64_t magic, size_t record_size, Fn&& fn) {
+            for (size_t off = 0; off + record_size <= data_.size(); off += 8) {
+                if (readU64(off) == magic)
+                    fn(off);
+            }
+        }
+
+        [[nodiscard]] bool save() const {
+            std::ofstream ofs(path_, std::ios::binary | std::ios::trunc);
+            if (!ofs.is_open())
+                return false;
+            ofs.write(reinterpret_cast<const char*>(data_.data()), static_cast<std::streamsize>(data_.size()));
+            return ofs.good();
+        }
+
+      private:
+        bool parseSegments() {
+            if (data_.size() < 64)
+                return false;
+#if defined(TRACEQL_HAS_LIEF) && TRACEQL_HAS_LIEF
+            if (auto bin = LIEF::Parser::parse(path_)) {
+                for (const LIEF::Section& sec : bin->sections()) {
+                    if (sec.size() > 0)
+                        segments_.push_back({sec.virtual_address(), sec.size(), sec.offset()});
+                }
+                if (bin->format() == LIEF::Binary::FORMATS::ELF)
+                    format_ = Format::Elf;
+                else if (bin->format() == LIEF::Binary::FORMATS::PE)
+                    format_ = Format::Pe;
+                else if (bin->format() == LIEF::Binary::FORMATS::MACHO)
+                    format_ = Format::MachO;
+                return !segments_.empty();
+            }
+#endif
+            // ELF64 (Linux / Android)
+            if (data_[0] == 0x7f && data_[1] == 'E' && data_[2] == 'L' && data_[3] == 'F' && data_[4] == 2) {
+                format_ = Format::Elf;
+                const uint64_t e_phoff = readU64(32);
+                const uint16_t e_phentsize = readU16(54);
+                const uint16_t e_phnum = readU16(56);
+                for (uint16_t i = 0; i < e_phnum; ++i) {
+                    const size_t off = static_cast<size_t>(e_phoff) + static_cast<size_t>(i) * e_phentsize;
+                    if (off + 56 > data_.size())
+                        break;
+                    if (readU32(off) == 1) // PT_LOAD
+                        segments_.push_back({readU64(off + 16), readU64(off + 32), readU64(off + 8)});
+                }
+                return !segments_.empty();
+            }
+            // PE32+ (Windows)
+            if (data_[0] == 'M' && data_[1] == 'Z') {
+                format_ = Format::Pe;
+                const size_t pe_off = readU32(0x3c);
+                if (pe_off + 24 > data_.size() || readU32(pe_off) != 0x00004550u)
+                    return false;
+                const uint16_t num_sec = readU16(pe_off + 6);
+                const uint16_t opt_sz = readU16(pe_off + 20);
+                const uint64_t image_base = (opt_sz >= 32) ? readU64(pe_off + 24 + 24) : 0;
+                const size_t sec_table = pe_off + 24 + opt_sz;
+                for (uint16_t i = 0; i < num_sec; ++i) {
+                    const size_t s = sec_table + static_cast<size_t>(i) * 40;
+                    if (s + 40 > data_.size())
+                        break;
+                    const uint32_t rva = readU32(s + 12);
+                    const uint32_t raw_sz = readU32(s + 16);
+                    const uint32_t raw_ptr = readU32(s + 20);
+                    if (raw_sz > 0)
+                        segments_.push_back({image_base + rva, raw_sz, raw_ptr});
+                }
+                return !segments_.empty();
+            }
+            // Mach-O 64-bit little-endian (macOS / iOS)
+            if (readU32(0) == 0xfeedfacfu) {
+                format_ = Format::MachO;
+                const uint32_t ncmds = readU32(16);
+                size_t off = 32;
+                for (uint32_t i = 0; i < ncmds && off + 8 <= data_.size(); ++i) {
+                    const uint32_t cmd = readU32(off);
+                    const uint32_t cmdsize = readU32(off + 4);
+                    if (cmdsize < 8 || off + cmdsize > data_.size())
+                        break;
+                    if (cmd == 0x19 && cmdsize >= 72) { // LC_SEGMENT_64
+                        const uint64_t vmaddr = readU64(off + 24);
+                        const uint64_t fileoff = readU64(off + 40);
+                        const uint64_t filesize = readU64(off + 48);
+                        if (filesize > 0)
+                            segments_.push_back({vmaddr, filesize, fileoff});
+                    }
+                    off += cmdsize;
+                }
+                return !segments_.empty();
+            }
+            return false;
+        }
+
+        std::string path_;
+        Format format_{Format::Unknown};
+        std::vector<uint8_t> data_;
+        std::vector<ImageSegment> segments_;
+    };
+
+} // namespace traceql::artifact
