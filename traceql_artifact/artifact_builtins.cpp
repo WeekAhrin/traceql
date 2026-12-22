@@ -1,8 +1,11 @@
+#include "traceql_analysis/entropy_analyzer.h"
 #include "traceql_artifact/artifact_builtins.h"
+#include "traceql_artifact/sdk/BinaryImage.h"
 
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <unordered_map>
 
@@ -381,6 +384,82 @@ namespace traceql {
             return res;
         }
 
+        BuiltinPassResult runEntropyPass(const ArtifactContext &ctx, const nlohmann::json &options) {
+            BuiltinPassResult res;
+            std::ifstream ifs(ctx.artifact_path, std::ios::binary);
+            if (!ifs.is_open()) {
+                res.ok = false;
+                res.summary = "failed to open artifact for entropy scan";
+                return res;
+            }
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            if (bytes.empty()) {
+                res.summary = "empty artifact";
+                return res;
+            }
+
+            const double file_ent = EntropyAnalyzer::computeByteEntropy(bytes.data(), bytes.size());
+            const double warn_thresh = options.value("warnThreshold", EntropyAnalyzer::kDefaultBinaryEntropyThreshold);
+            const double max_ent = options.value("maxEntropy", 0.0);
+            const double min_ent = options.value("minEntropy", 0.0);
+
+            size_t high_segments = 0;
+            double max_seg_ent = 0.0;
+            if (const auto img = traceql::artifact::BinaryImage::open(ctx.artifact_path)) {
+                for (const auto &seg : img->segments()) {
+                    if (seg.file_size < 64 || seg.file_offset + seg.file_size > bytes.size()) {
+                        continue;
+                    }
+                    const double e = EntropyAnalyzer::computeByteEntropy(bytes.data() + seg.file_offset,
+                                                                         static_cast<size_t>(seg.file_size));
+                    if (e > max_seg_ent) {
+                        max_seg_ent = e;
+                    }
+                    if (e >= warn_thresh) {
+                        ++high_segments;
+                    }
+                }
+            }
+
+            auto fmt2 = [](double v) {
+                std::ostringstream oss;
+                oss << std::fixed << std::setprecision(2) << v;
+                return oss.str();
+            };
+
+            const char *verdict = (file_ent >= 7.2 || max_seg_ent >= 7.4)
+                                      ? "packed/encrypted"
+                                      : (file_ent >= 5.8 || max_seg_ent >= 6.4) ? "obfuscated/dense" : "normal";
+
+            if (max_ent > 0.0 && (file_ent > max_ent || max_seg_ent > max_ent)) {
+                res.ok = false;
+                res.findings.push_back(makeArtifactFinding(
+                    PerfSeverity::High, "artifact/entropy-too-high", "Artifact entropy exceeds maxEntropy budget",
+                    ctx.artifact_path,
+                    "file=" + fmt2(file_ent) + " max_seg=" + fmt2(max_seg_ent) + " > limit=" + fmt2(max_ent) +
+                        " (" + verdict + ").",
+                    "Review encrypted/packed blobs or raise maxEntropy for intentionally obfuscated builds.", 65u));
+            } else if (min_ent > 0.0 && file_ent < min_ent) {
+                res.ok = false;
+                res.findings.push_back(makeArtifactFinding(
+                    PerfSeverity::Medium, "artifact/entropy-too-low", "Artifact entropy below minEntropy target",
+                    ctx.artifact_path,
+                    "file=" + fmt2(file_ent) + " < minEntropy=" + fmt2(min_ent) + " (" + verdict + ").",
+                    "Verify release obfuscation/packing passes ran before linking.", 45u));
+            } else if (high_segments > 0) {
+                res.findings.push_back(makeArtifactFinding(
+                    PerfSeverity::Info, "artifact/high-entropy-segment",
+                    "High-entropy segment(s) detected in artifact", ctx.artifact_path,
+                    std::to_string(high_segments) + " segment(s) >= " + fmt2(warn_thresh) +
+                        " bits/byte (max=" + fmt2(max_seg_ent) + ", " + verdict + ").",
+                    "Expected for encrypted strings/VM bytecode; otherwise inspect for accidental packed data.", 10u));
+            }
+
+            res.summary = "file=" + fmt2(file_ent) + " max_seg=" + fmt2(max_seg_ent) + " stripped=" +
+                          (ctx.security.stripped ? "1" : "0") + " (" + verdict + ")";
+            return res;
+        }
+
     } // namespace
 
     BuiltinPassResult runBuiltinArtifactPass(const std::string &use_name, const ArtifactContext &ctx,
@@ -402,6 +481,9 @@ namespace traceql {
         }
         if (use_name == "alignment") {
             return runAlignmentPass(ctx, options);
+        }
+        if (use_name == "entropy") {
+            return runEntropyPass(ctx, options);
         }
         BuiltinPassResult res;
         res.ok = false;
