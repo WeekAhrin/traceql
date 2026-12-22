@@ -93,20 +93,43 @@ def parse_findcrypt(path: Path):
     return entries
 
 
+def build_crc_table_prefix(poly: int, bits: int = 32, count: int = 8) -> bytes:
+    """Builds the first `count` entries of a reflected CRC lookup table from `poly`."""
+    out = bytearray()
+    bw = bits // 8
+    mask = (1 << bits) - 1
+    for i in range(count):
+        c = i
+        for _ in range(8):
+            if c & 1:
+                c = ((c >> 1) ^ poly) & mask
+            else:
+                c >>= 1
+        out.extend(c.to_bytes(bw, "little"))
+    return bytes(out)
+
+
 def parse_signsrch(path: Path):
-    """Extracts TITLE/TYPE/DATA blocks from signsrch.sig (70,624 lines)."""
+    """Extracts TITLE/TYPE/DATA blocks (including CRC poly tables) from signsrch.sig."""
     text = path.read_text(encoding="utf-8", errors="ignore")
     entries = []
     cur_title = None
     cur_bits = 8
     cur_is_be = False
+    cur_is_crc = False
     cur_skip = False
     cur_vals = []
     section = None  # "TITLE", "TYPE", "DATA"
 
     def flush():
-        nonlocal cur_title, cur_vals, cur_bits, cur_is_be, cur_skip, section
+        nonlocal cur_title, cur_vals, cur_bits, cur_is_be, cur_is_crc, cur_skip, section
         if not cur_title or cur_skip or not cur_vals:
+            cur_vals = []
+            return
+        if cur_is_crc and isinstance(cur_vals[0], int) and cur_bits in (16, 32, 64):
+            tbl = build_crc_table_prefix(cur_vals[0], cur_bits, 8 if cur_bits <= 32 else 4)
+            if len(tbl) >= MIN_LEN:
+                entries.append((cur_title[:80], "checksum", tbl[:MAX_LEN], 1))
             cur_vals = []
             return
         byte_width = cur_bits // 8
@@ -142,6 +165,7 @@ def parse_signsrch(path: Path):
             cur_title = rest if rest else None
             cur_bits = 8
             cur_is_be = False
+            cur_is_crc = False
             cur_skip = False
             section = "TITLE"
             continue
@@ -150,17 +174,19 @@ def parse_signsrch(path: Path):
             section = "TYPE"
             if rest:
                 t = rest.upper()
-                if "FLOAT" in t or "HEX" in t or "AND" in t or "CRC" in t:
+                if "FLOAT" in t or "HEX" in t or "AND" in t:
                     cur_skip = True
-                elif "64" in t:
-                    cur_bits = 64
-                elif "32" in t:
-                    cur_bits = 32
-                elif "16" in t:
-                    cur_bits = 16
                 else:
-                    cur_bits = 8
-                cur_is_be = ("BE" in t and "NOBIG" not in t)
+                    cur_is_crc = ("CRC" in t)
+                    if "64" in t:
+                        cur_bits = 64
+                    elif "32" in t:
+                        cur_bits = 32
+                    elif "16" in t:
+                        cur_bits = 16
+                    else:
+                        cur_bits = 8
+                    cur_is_be = ("BE" in t and "NOBIG" not in t)
             continue
         if upper == "DATA" or upper.startswith("DATA:") or upper.startswith("DATA "):
             rest = line[4:].lstrip(": ").strip()
@@ -175,17 +201,19 @@ def parse_signsrch(path: Path):
             continue
         if section == "TYPE":
             t = upper
-            if "FLOAT" in t or "HEX" in t or "AND" in t or "CRC" in t:
+            if "FLOAT" in t or "HEX" in t or "AND" in t:
                 cur_skip = True
-            elif "64" in t:
-                cur_bits = 64
-            elif "32" in t:
-                cur_bits = 32
-            elif "16" in t:
-                cur_bits = 16
             else:
-                cur_bits = 8
-            cur_is_be = ("BE" in t and "NOBIG" not in t)
+                cur_is_crc = ("CRC" in t)
+                if "64" in t:
+                    cur_bits = 64
+                elif "32" in t:
+                    cur_bits = 32
+                elif "16" in t:
+                    cur_bits = 16
+                else:
+                    cur_bits = 8
+                cur_is_be = ("BE" in t and "NOBIG" not in t)
             continue
         if section != "DATA" or cur_title is None or cur_skip or len(cur_vals) >= MAX_LEN:
             continue

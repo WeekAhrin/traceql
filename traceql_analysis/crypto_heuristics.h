@@ -46,6 +46,18 @@ namespace traceql {
         if (win.size() < 256) {
             return false;
         }
+        // Fast reject: arithmetic progression (x+c, 255-x, a*x+c mod 256) or repeated bytes in first 16.
+        const uint8_t diff = static_cast<uint8_t>(win[1] - win[0]);
+        bool is_linear = true;
+        for (size_t i = 2; i < 8; ++i) {
+            if (static_cast<uint8_t>(win[i] - win[i - 1]) != diff) {
+                is_linear = false;
+                break;
+            }
+        }
+        if (is_linear) {
+            return false;
+        }
         uint64_t seen[4] = {0, 0, 0, 0};
         for (size_t i = 0; i < 256; ++i) {
             const uint8_t v = win[i];
@@ -56,16 +68,7 @@ namespace traceql {
             }
             word |= bit;
         }
-        // Reject trivial arithmetic progressions (x + c, 255 - x, a*x + c mod 256).
-        const uint8_t diff = static_cast<uint8_t>(win[1] - win[0]);
-        bool is_linear = true;
-        for (size_t i = 2; i < 16; ++i) {
-            if (static_cast<uint8_t>(win[i] - win[i - 1]) != diff) {
-                is_linear = false;
-                break;
-            }
-        }
-        return !is_linear;
+        return true;
     }
 
     /// @brief Scans raw bytes for non-trivial 256-byte S-Box permutations,
@@ -121,8 +124,8 @@ namespace traceql {
             }
         }
 
-        // 2. Full 256-byte bijective S-Box scan (step 1 byte when small, step 8 bytes when large).
-        const size_t step = (data.size() > 64u * 1024u) ? 8u : 1u;
+        // 2. Full 256-byte bijective S-Box scan (step 16 on large files for speed).
+        const size_t step = (data.size() > 64u * 1024u) ? 16u : 1u;
         for (size_t i = 0; i + 256 <= data.size() && hits.size() < max_hits; i += step) {
             const std::span<const uint8_t> win(data.data() + i, 256);
             if (!isNonTrivialBijection256(win)) {
@@ -168,7 +171,7 @@ namespace traceql {
                 continue;
             }
             for (size_t i = 0; i + span_len <= data.size() && hits.size() < max_hits; ++i) {
-                if (data[i] != full[0]) {
+                if (data[i] != full[0] || data[i + 1] != 0 || data[i + stride] != full[1]) {
                     continue;
                 }
                 bool ok = true;

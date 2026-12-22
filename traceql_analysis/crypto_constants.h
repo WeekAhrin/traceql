@@ -233,54 +233,117 @@ namespace traceql {
         {"P256-P", "ecc", crypto_sig_bytes::kP256PBE, sizeof(crypto_sig_bytes::kP256PBE), false},
     }};
 
-    /// @brief Scans raw binary bytes across all endian orders (and optional 1-byte XOR masking).
+    /// @brief Scans raw binary bytes across all endian orders (and optional 1-byte XOR masking)
+    ///        using a lazy 256-bucket first-byte/2-byte-diff index for fast single-pass scanning.
     [[nodiscard]] inline std::vector<CryptoHit> scanCryptoConstants(std::span<const uint8_t> data,
                                                                     size_t max_hits_per_sig = 8,
                                                                     bool check_all_orders = true,
                                                                     bool check_xor_diff = false) {
-        std::vector<CryptoHit> hits;
-        for (const CryptoSignature &sig : kCryptoSignatures) {
-            if (sig.length == 0 || data.size() < sig.length) {
-                continue;
-            }
-            const std::span<const uint8_t> pat(sig.bytes, sig.length);
-            size_t found = 0;
-            const bool multi_order = check_all_orders && sig.check_endian_orders && (sig.length % 4 == 0);
-            for (size_t i = 0; i + sig.length <= data.size(); ++i) {
-                const std::span<const uint8_t> win(data.data() + i, sig.length);
-                endian::EndianOrder matched_order = endian::EndianOrder::Little;
-                bool matched = false;
-                bool xor_hit = false;
-
-                if (win[0] == pat[0] && std::memcmp(win.data(), pat.data(), sig.length) == 0) {
-                    matched = true;
-                } else if (multi_order && endian::matchesAnyOrder(win, pat, &matched_order)) {
-                    matched = true;
-                } else if (check_xor_diff && sig.length >= 16 &&
-                           endian::matchesXorDifferential(win, pat)) {
-                    matched = true;
-                    xor_hit = true;
-                } else if (sig.length == 4 || sig.length == 8) {
-                    // Check bitwise-inverted (~c) immediate constants (e.g. ~0x9e3779b97f4a7c15ULL).
-                    bool inv_match = true;
-                    for (size_t k = 0; k < sig.length; ++k) {
-                        if (win[k] != static_cast<uint8_t>(~pat[k])) {
-                            inv_match = false;
-                            break;
+        struct CompiledPat {
+            size_t sig_idx;
+            std::vector<uint8_t> bytes;
+            endian::EndianOrder order;
+            bool is_xor_or_inv;
+        };
+        struct Index {
+            std::array<std::vector<CompiledPat>, 256> exact_buckets;
+            std::array<std::vector<size_t>, 256> xor_diff_buckets;
+            bool built{false};
+        };
+        static const Index idx = []() {
+            Index out;
+            auto encodePat = [](std::span<const uint8_t> pat, endian::EndianOrder order) {
+                std::vector<uint8_t> res(pat.size());
+                if (pat.size() % 8 == 0 && order == endian::EndianOrder::WordSwap32) {
+                    for (size_t off = 0; off < pat.size(); off += 8) {
+                        const uint64_t v = endian::applyOrder(endian::readLE64(pat.subspan(off, 8)), order);
+                        const auto arr = endian::encodeWithOrder(v, endian::EndianOrder::Little);
+                        std::memcpy(res.data() + off, arr.data(), 8);
+                    }
+                    return res;
+                }
+                if (pat.size() % 4 == 0) {
+                    for (size_t off = 0; off < pat.size(); off += 4) {
+                        const uint32_t v = endian::applyOrder(endian::readLE32(pat.subspan(off, 4)), order);
+                        const auto arr = endian::encodeWithOrder(v, endian::EndianOrder::Little);
+                        std::memcpy(res.data() + off, arr.data(), 4);
+                    }
+                    return res;
+                }
+                std::memcpy(res.data(), pat.data(), pat.size());
+                return res;
+            };
+            for (size_t s = 0; s < kCryptoSignatures.size(); ++s) {
+                const CryptoSignature &sig = kCryptoSignatures[s];
+                if (sig.length < 4) continue;
+                const std::span<const uint8_t> pat(sig.bytes, sig.length);
+                // Canonical LE
+                std::vector<uint8_t> le(pat.begin(), pat.end());
+                out.exact_buckets[le[0]].push_back({s, std::move(le), endian::EndianOrder::Little, false});
+                // Inverted (~c) for 4/8-byte scalar constants
+                if (sig.length == 4 || sig.length == 8) {
+                    std::vector<uint8_t> inv(sig.length);
+                    for (size_t k = 0; k < sig.length; ++k) inv[k] = static_cast<uint8_t>(~pat[k]);
+                    out.exact_buckets[inv[0]].push_back({s, std::move(inv), endian::EndianOrder::Little, true});
+                }
+                // Alternate endian orders
+                if (sig.check_endian_orders && (sig.length % 4 == 0)) {
+                    const std::array<endian::EndianOrder, 4> alt_orders = {
+                        endian::EndianOrder::Big, endian::EndianOrder::HalfSwap16,
+                        endian::EndianOrder::PdpMiddle, endian::EndianOrder::WordSwap32};
+                    for (endian::EndianOrder o : alt_orders) {
+                        if (o == endian::EndianOrder::WordSwap32 && (sig.length % 8 != 0)) continue;
+                        std::vector<uint8_t> alt = encodePat(pat, o);
+                        if (std::memcmp(alt.data(), pat.data(), sig.length) != 0) {
+                            out.exact_buckets[alt[0]].push_back({s, std::move(alt), o, false});
                         }
                     }
-                    if (inv_match) {
-                        matched = true;
-                        xor_hit = true;
-                    }
                 }
+                // XOR-differential bucket (only for >= 16-byte signatures)
+                if (sig.length >= 16) {
+                    const uint8_t d0 = static_cast<uint8_t>(pat[0] ^ pat[1]);
+                    out.xor_diff_buckets[d0].push_back(s);
+                }
+            }
+            out.built = true;
+            return out;
+        }();
 
-                if (matched) {
-                    hits.push_back({sig.name, sig.category, i, matched_order, xor_hit});
-                    if (++found >= max_hits_per_sig) {
-                        break;
+        std::vector<CryptoHit> hits;
+        if (data.size() < 4) {
+            return hits;
+        }
+        std::array<size_t, kCryptoSignatures.size()> counts{};
+        const size_t n = data.size();
+        for (size_t i = 0; i + 4 <= n; ++i) {
+            const uint8_t b0 = data[i];
+            const auto &bucket = idx.exact_buckets[b0];
+            for (const CompiledPat &cp : bucket) {
+                if (!check_all_orders && cp.order != endian::EndianOrder::Little) continue;
+                if (counts[cp.sig_idx] >= max_hits_per_sig) continue;
+                const size_t len = cp.bytes.size();
+                if (i + len <= n && data[i + 1] == cp.bytes[1] &&
+                    std::memcmp(data.data() + i, cp.bytes.data(), len) == 0) {
+                    const CryptoSignature &sig = kCryptoSignatures[cp.sig_idx];
+                    hits.push_back({sig.name, sig.category, i, cp.order, cp.is_xor_or_inv});
+                    ++counts[cp.sig_idx];
+                }
+            }
+            if (check_xor_diff && i + 16 <= n) {
+                const uint8_t d0 = static_cast<uint8_t>(b0 ^ data[i + 1]);
+                const auto &xb = idx.xor_diff_buckets[d0];
+                for (size_t s : xb) {
+                    if (counts[s] >= max_hits_per_sig) continue;
+                    const CryptoSignature &sig = kCryptoSignatures[s];
+                    if (i + sig.length <= n &&
+                        data[i + 1] != sig.bytes[1] && // skip exact match
+                        static_cast<uint8_t>(data[i + 1] ^ data[i + 2]) ==
+                            static_cast<uint8_t>(sig.bytes[1] ^ sig.bytes[2]) &&
+                        endian::matchesXorDifferential(data.subspan(i, sig.length),
+                                                       std::span<const uint8_t>(sig.bytes, sig.length))) {
+                        hits.push_back({sig.name, sig.category, i, endian::EndianOrder::Little, true});
+                        ++counts[s];
                     }
-                    i += sig.length - 1;
                 }
             }
         }
