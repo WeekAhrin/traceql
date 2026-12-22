@@ -8,6 +8,22 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Modular domain options (CPU-only builds download zero GPU deps)
 option(TRACEQL_ENABLE_GPU "Enable GPU shader analyzer module (SPIR-V/GLSL/HLSL/MSL/WGSL/bgfx)" ON)
 option(TRACEQL_FETCH_GPU_DEPS "Fetch optional GPU analysis deps (SPIRV-Reflect, SPIRV-Cross) via FetchContent" OFF)
+option(TRACEQL_FETCH_LIEF "Fetch LIEF (ELF/PE/Mach-O parser/patcher) for TraceQL Artifact SDK via FetchContent" OFF)
+if(TRACEQL_FETCH_LIEF)
+    include(FetchContent)
+    FetchContent_Declare(
+        LIEF
+        GIT_REPOSITORY https://github.com/lief-project/LIEF.git
+        GIT_TAG 0.16.4
+        GIT_SHALLOW TRUE
+    )
+    set(LIEF_PYTHON_API OFF CACHE BOOL "" FORCE)
+    set(LIEF_TESTS OFF CACHE BOOL "" FORCE)
+    set(LIEF_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(LIEF)
+    add_compile_definitions(TRACEQL_HAS_LIEF=1)
+    message(STATUS "TraceQL: Artifact SDK backed by LIEF (ELF/PE/Mach-O)")
+endif()
 option(TRACEQL_FETCH_SPIRV_TOOLS "Fetch optional KhronosGroup/SPIRV-Tools via FetchContent (heavy)" OFF)
 option(TRACEQL_ENABLE_CODEGEN "Enable post-codegen objdump/llvm-mca/Zydis/Capstone analyzer module" ON)
 option(TRACEQL_FETCH_CODEGEN_DEPS "Fetch optional codegen disassemblers (Zydis, Capstone) via FetchContent" OFF)
