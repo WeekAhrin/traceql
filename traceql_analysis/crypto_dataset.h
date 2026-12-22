@@ -126,8 +126,14 @@ namespace traceql {
             if (!ifs.is_open()) {
                 return ds;
             }
-            const std::vector<uint8_t> buf((std::istreambuf_iterator<char>(ifs)),
-                                           std::istreambuf_iterator<char>());
+            ifs.seekg(0, std::ios::end);
+            const std::streamsize fsz = ifs.tellg();
+            if (fsz < 12) {
+                return ds;
+            }
+            std::vector<uint8_t> buf(static_cast<size_t>(fsz));
+            ifs.seekg(0, std::ios::beg);
+            ifs.read(reinterpret_cast<char *>(buf.data()), fsz);
             if (buf.size() < 12 || std::memcmp(buf.data(), "TQSG", 4) != 0) {
                 return ds;
             }

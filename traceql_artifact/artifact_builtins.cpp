@@ -1,6 +1,4 @@
-#include "traceql_analysis/crypto_constants.h"
-#include "traceql_analysis/crypto_dataset.h"
-#include "traceql_analysis/crypto_heuristics.h"
+#include "traceql_analysis/crypto_scanner.h"
 #include "traceql_analysis/entropy_analyzer.h"
 #include "traceql_artifact/artifact_builtins.h"
 #include "traceql_artifact/sdk/BinaryImage.h"
@@ -396,7 +394,13 @@ namespace traceql {
                 res.summary = "failed to open artifact for entropy scan";
                 return res;
             }
-            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            ifs.seekg(0, std::ios::end);
+            const std::streamsize fsz = ifs.tellg();
+            std::vector<uint8_t> bytes(fsz > 0 ? static_cast<size_t>(fsz) : 0u);
+            if (fsz > 0) {
+                ifs.seekg(0, std::ios::beg);
+                ifs.read(reinterpret_cast<char *>(bytes.data()), fsz);
+            }
             if (bytes.empty()) {
                 res.summary = "empty artifact";
                 return res;
@@ -483,18 +487,15 @@ namespace traceql {
             const bool check_heuristics = options.value("checkHeuristics", true);
             const bool fail_on_hit = options.value("failOnHit", false);
 
-            const std::vector<CryptoHit> hits =
-                scanCryptoConstants(bytes, 8u, check_all_orders, check_xor_masked);
-            const std::vector<DatasetHit> ds_hits =
-                options.value("useDataset", true) ? CryptoDataset::instance().scan(bytes, 2u)
-                                                  : std::vector<DatasetHit>{};
-            std::vector<CryptoHeuristicHit> heu_hits =
-                check_heuristics ? scanSBoxHeuristics(bytes, 8u) : std::vector<CryptoHeuristicHit>{};
-            if (check_heuristics) {
-                for (const CryptoHeuristicHit &wh : scanWideStridedSBox(bytes, 4u)) {
-                    heu_hits.push_back(wh);
-                }
-            }
+            CryptoScanOptions scan_opts;
+            scan_opts.check_all_orders = check_all_orders;
+            scan_opts.check_xor_masked = check_xor_masked;
+            scan_opts.use_dataset = options.value("useDataset", true);
+            scan_opts.check_heuristics = check_heuristics;
+            const CryptoScanResult scan_res = scanAllCrypto(bytes, scan_opts);
+            const auto &hits = scan_res.core_hits;
+            const auto &ds_hits = scan_res.dataset_hits;
+            const auto &heu_hits = scan_res.heuristic_hits;
 
             // Deduplicate dataset hits against core signature offsets.
             std::unordered_set<size_t> core_offsets;

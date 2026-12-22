@@ -37,7 +37,14 @@ namespace traceql::artifact {
                 return std::nullopt;
             BinaryImage img;
             img.path_ = path;
-            img.data_.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            ifs.seekg(0, std::ios::end);
+            const std::streamsize fsz = ifs.tellg();
+            if (fsz <= 0) {
+                return std::nullopt;
+            }
+            img.data_.resize(static_cast<size_t>(fsz));
+            ifs.seekg(0, std::ios::beg);
+            ifs.read(reinterpret_cast<char *>(img.data_.data()), fsz);
             if (!img.parseSegments())
                 return std::nullopt;
             return img;
