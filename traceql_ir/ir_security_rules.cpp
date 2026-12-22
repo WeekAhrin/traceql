@@ -1,3 +1,4 @@
+#include "traceql_ir/ir_crypto_rules.h"
 #include "traceql_ir/ir_internal.h"
 
 #include "llvm/ADT/APInt.h"
@@ -303,8 +304,10 @@ namespace traceql::ir_internal {
             if (CI != nullptr) {
                 const uint64_t val = CI->getZExtValue();
                 const unsigned num_bytes = CI->getBitWidth() / 8;
+                const bool big_endian = DL.isBigEndian();
                 for (unsigned b = 0; b < num_bytes; ++b) {
-                    const uint8_t byte = static_cast<uint8_t>((val >> (8u * b)) & 0xffu);
+                    const unsigned shift = big_endian ? (8u * (num_bytes - 1u - b)) : (8u * b);
+                    const uint8_t byte = static_cast<uint8_t>((val >> shift) & 0xffu);
                     buf.bytes[base_offset + static_cast<int64_t>(b)] = byte;
                 }
             } else if (CDV != nullptr) {
@@ -492,80 +495,7 @@ namespace traceql::ir_internal {
         ctx.collector.add(std::move(rec));
     }
 
-    // Real-time compile-time detection of known crypto/hash constants (mirrors -Wdeps/* style).
-    std::unordered_set<std::string> seen_crypto;
-    auto reportCryptoConst = [&](const std::string &fn_name, std::string_view cname, uint64_t val,
-                                 const std::string &file, unsigned line) {
-        const std::string key = fn_name + '\x1f' + std::string(cname);
-        if (!seen_crypto.insert(key).second) {
-            return;
-        }
-        std::string hex_buf;
-        {
-            llvm::raw_string_ostream os(hex_buf);
-            os << "0x" << llvm::utohexstr(val, /*LowerCase=*/true);
-        }
-        const std::string loc = !file.empty() ? (file + ":" + std::to_string(line) + ": ") : std::string{};
-        llvm::errs() << loc << "warning: known crypto/hash constant '" << cname << "' (" << hex_buf
-                     << ") [-Wcrypto/known-constant]\n";
-        emitSinglePerfFinding(ctx.perf_findings, ctx.rules, &ctx.fail_build_count, TargetDomain::Cpu, "*",
-                              PerfCategory::L1L3Locality, PerfSeverity::Info, "crypto/known-constant",
-                              "Known crypto/hash constant in IR: " + std::string(cname), fn_name, file, line, 0,
-                              10u,
-                              "Constant " + hex_buf + " matches known algorithm signature '" + std::string(cname) + "'.",
-                              "If unintentional in protected code, derive it from a key or seed instead.");
-    };
-
-    for (const llvm::GlobalVariable &GV : ctx.M.globals()) {
-        if (!GV.hasInitializer()) {
-            continue;
-        }
-        if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(GV.getInitializer())) {
-            if (CI->getBitWidth() <= 64) {
-                const uint64_t val = CI->getZExtValue();
-                const std::string_view cname = identifyKnownCryptoConstant(val);
-                if (!cname.empty()) {
-                    reportCryptoConst(GV.getName().str(), cname, val, ctx.M.getSourceFileName(), 0u);
-                }
-            }
-        } else if (const auto *CDS = llvm::dyn_cast<llvm::ConstantDataSequential>(GV.getInitializer())) {
-            const llvm::StringRef raw = CDS->getRawDataValues();
-            const std::span<const uint8_t> sp(reinterpret_cast<const uint8_t *>(raw.data()), raw.size());
-            for (const CryptoHit &h : scanCryptoConstants(sp, 1u)) {
-                reportCryptoConst(GV.getName().str(), h.name, 0u, ctx.M.getSourceFileName(), 0u);
-            }
-        }
-    }
-    for (const llvm::Function &F : ctx.M) {
-        if (F.isDeclaration() || F.isIntrinsic()) {
-            continue;
-        }
-        const std::string fn_name = demangleFunctionName(F.getName());
-        for (const llvm::BasicBlock &BB : F) {
-            for (const llvm::Instruction &I : BB) {
-                for (const llvm::Use &U : I.operands()) {
-                    const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(U.get());
-                    if (CI == nullptr || CI->getBitWidth() > 64) {
-                        continue;
-                    }
-                    const uint64_t val = CI->getZExtValue();
-                    const std::string_view cname = identifyKnownCryptoConstant(val);
-                    if (cname.empty()) {
-                        continue;
-                    }
-                    std::string file;
-                    unsigned line = 0;
-                    if (const llvm::DebugLoc &DL = I.getDebugLoc()) {
-                        line = DL.getLine();
-                        if (const auto *Scope = llvm::dyn_cast_or_null<llvm::DIScope>(DL.getScope())) {
-                            file = Scope->getFilename().str();
-                        }
-                    }
-                    reportCryptoConst(fn_name, cname, val, file, line);
-                }
-            }
-        }
-    }
+    collectCryptoFindings(ctx);
     }
 
 } // namespace traceql::ir_internal

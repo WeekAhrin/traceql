@@ -1,4 +1,5 @@
 #include "traceql_analysis/crypto_constants.h"
+#include "traceql_analysis/crypto_heuristics.h"
 #include "traceql_analysis/entropy_analyzer.h"
 #include "traceql_artifact/artifact_builtins.h"
 #include "traceql_artifact/sdk/BinaryImage.h"
@@ -470,26 +471,52 @@ namespace traceql {
                 return res;
             }
             std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-            const std::vector<CryptoHit> hits = scanCryptoConstants(bytes);
+            const bool check_all_orders = options.value("checkAllOrders", true);
+            const bool check_xor_masked = options.value("checkXorMasked", true);
+            const bool check_heuristics = options.value("checkHeuristics", true);
             const bool fail_on_hit = options.value("failOnHit", false);
+
+            const std::vector<CryptoHit> hits =
+                scanCryptoConstants(bytes, 8u, check_all_orders, check_xor_masked);
+            const std::vector<CryptoHeuristicHit> heu_hits =
+                check_heuristics ? scanSBoxHeuristics(bytes, 8u) : std::vector<CryptoHeuristicHit>{};
 
             for (const CryptoHit &h : hits) {
                 std::ostringstream hex_off;
                 hex_off << "0x" << std::hex << h.file_offset;
+                std::string tag = std::string(endianOrderLabel(h.order));
+                if (h.xor_masked) {
+                    tag += ", xor-diff";
+                }
                 res.findings.push_back(makeArtifactFinding(
                     fail_on_hit ? PerfSeverity::Medium : PerfSeverity::Info,
                     "artifact/crypto-constant",
-                    std::string("Known ") + std::string(h.category) + " constant: " + std::string(h.name),
+                    std::string("Known ") + std::string(h.category) + " constant: " + std::string(h.name) +
+                        " [" + tag + "]",
                     ctx.artifact_path,
-                    "Matched '" + std::string(h.name) + "' (" + std::string(h.category) + ") at offset " +
-                        hex_off.str() + ".",
+                    "Matched '" + std::string(h.name) + "' (" + std::string(h.category) + ", " + tag +
+                        ") at offset " + hex_off.str() + ".",
                     "If unintentional in protected code, replace with a keyed/derived constant.",
                     fail_on_hit ? 45u : 10u));
             }
-            if (fail_on_hit && !hits.empty()) {
+            for (const CryptoHeuristicHit &h : heu_hits) {
+                std::ostringstream hex_off;
+                hex_off << "0x" << std::hex << h.offset;
+                res.findings.push_back(makeArtifactFinding(
+                    fail_on_hit ? PerfSeverity::Medium : PerfSeverity::Info,
+                    "artifact/crypto-heuristic",
+                    std::string("Crypto heuristic: ") + std::string(h.name),
+                    ctx.artifact_path,
+                    std::string(h.detail) + " at offset " + hex_off.str() + ".",
+                    "Inspect for custom/masked/reversed S-Box or lookup table.",
+                    fail_on_hit ? 40u : 10u));
+            }
+            const size_t total = hits.size() + heu_hits.size();
+            if (fail_on_hit && total > 0) {
                 res.ok = false;
             }
-            res.summary = std::to_string(hits.size()) + " known crypto/hash constant(s)";
+            res.summary = std::to_string(hits.size()) + " constant(s), " +
+                          std::to_string(heu_hits.size()) + " heuristic(s)";
             return res;
         }
 

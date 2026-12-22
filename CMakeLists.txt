@@ -365,6 +365,7 @@ add_library(TraceQLIR SHARED
     traceql_ir/ir_microarch_rules.cpp
     traceql_ir/ir_pass.cpp
     traceql_ir/ir_perf_cache_rules.cpp
+    traceql_ir/ir_crypto_rules.cpp
     traceql_ir/ir_security_rules.cpp
 )
 target_include_directories(TraceQLIR PUBLIC ${TRACEQL_INCLUDE_DIRS} ${TRACEQL_LLVM_INCLUDE_DIRS})
