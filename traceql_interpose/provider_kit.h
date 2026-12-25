@@ -19,9 +19,15 @@
 
 /// @brief Declares/defines a TraceQL interposition provider function with C linkage
 ///        (keeps symbols cleanly separated from ordinary project code).
+#if defined(__clang__)
+#define TRACEQL_PROVIDER_ANNOTATE \
+    __attribute__((annotate("traceql::provider"), annotate("traceql::no_interpose")))
+#else
+#define TRACEQL_PROVIDER_ANNOTATE
+#endif
+
 #define TRACEQL_PROVIDER_FN(ret_type, name, ...) \
-    [[clang::annotate("traceql::provider"), clang::annotate("traceql::no_interpose")]] \
-    TRACEQL_PROVIDER_EXTERN_C TRACEQL_PROVIDER_EXPORT ret_type name(__VA_ARGS__)
+    TRACEQL_PROVIDER_EXTERN_C TRACEQL_PROVIDER_EXPORT TRACEQL_PROVIDER_ANNOTATE ret_type name(__VA_ARGS__)
 
 /// @brief Defines a global function-pointer dispatch slot for `mode: "table"` rewrites
 ///        (e.g. populated at startup via `dlopen` / `dlsym` or custom loader).

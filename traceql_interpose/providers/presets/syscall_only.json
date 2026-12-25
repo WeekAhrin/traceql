@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "interposition": {
+    "enabled": true,
+    "verbose": false,
+    "rewrites": [
+      { "id": "sys-open", "from": "open", "to": "tq_prov_open", "mode": "direct" },
+      { "id": "sys-read", "from": "read", "to": "tq_prov_read", "mode": "direct" },
+      { "id": "sys-write", "from": "write", "to": "tq_prov_write", "mode": "direct" },
+      { "id": "sys-close", "from": "close", "to": "tq_prov_close", "mode": "direct" },
+      { "id": "sys-getpid", "from": "getpid", "to": "tq_prov_getpid", "mode": "direct" },
+      { "id": "sys-getrandom", "from": "getrandom", "to": "tq_prov_getrandom", "mode": "direct" },
+      { "id": "sys-clock-gettime", "from": "clock_gettime", "to": "tq_prov_clock_gettime", "mode": "direct" },
+      { "id": "sys-ptrace", "from": "ptrace", "to": "tq_prov_ptrace", "mode": "direct" },
+      { "id": "win-isdbg", "from": "IsDebuggerPresent", "to": "tq_prov_win_is_debugger_present", "mode": "direct" },
+      { "id": "win-curproc", "from": "GetCurrentProcess", "to": "tq_prov_win_get_current_process", "mode": "direct" }
+    ],
+    "verify": {
+      "forbidSymbols": ["ptrace", "IsDebuggerPresent"],
+      "severity": "warn"
+    }
+  }
+}

@@ -110,7 +110,7 @@ namespace traceql_rt {
         std::atomic<uint64_t> last_gpu_mem_bytes{0};
     };
 
-    GlobalGpuFrameStats &globalGpuFrameStats() {
+    inline GlobalGpuFrameStats &globalGpuFrameStats() {
         static GlobalGpuFrameStats *instance = new GlobalGpuFrameStats();
         return *instance;
     }

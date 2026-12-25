@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "interposition": {
+    "enabled": true,
+    "verbose": false,
+    "rewrites": [
+      { "id": "gfx-glx", "from": "glX*", "lib": "libGLX.so.0", "fallbackLibs": ["libGL.so.1"], "mode": "lazy_dl" },
+      { "id": "gfx-gl", "from": "gl*", "lib": "libOpenGL.so.0", "fallbackLibs": ["libGL.so.1", "opengl32.dll"], "mode": "lazy_dl" },
+      { "id": "gfx-egl", "from": "egl*", "lib": "libEGL.so.1", "fallbackLibs": ["libEGL.so"], "mode": "lazy_dl" },
+
+      { "id": "x11-ext-shm", "from": "XShm*", "lib": "libXext.so.6", "mode": "lazy_dl" },
+      { "id": "x11-ext", "from": "Xext*", "lib": "libXext.so.6", "mode": "lazy_dl" },
+      { "id": "x11-kb", "from": "Xkb*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-open", "from": "XOpen*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-close", "from": "XClose*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-create", "from": "XCreate*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-destroy", "from": "XDestroy*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-map", "from": "XMap*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-unmap", "from": "XUnmap*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-init", "from": "XInit*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-query", "from": "XQuery*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-get", "from": "XGet*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-set", "from": "XSet*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-select", "from": "XSelect*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-change", "from": "XChange*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-send", "from": "XSend*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-intern", "from": "XIntern*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-alloc", "from": "XAlloc*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-free", "from": "XFree*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-check", "from": "XCheck*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-convert", "from": "XConvert*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-define", "from": "XDefine*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-draw", "from": "XDraw*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-fill", "from": "XFill*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-lookup", "from": "XLookup*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-move", "from": "XMove*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-resize", "from": "XResize*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-store", "from": "XStore*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-translate", "from": "XTranslate*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-default", "from": "XDefault*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-root", "from": "XRoot*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-screen", "from": "XScreen*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-visual", "from": "XVisual*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-display", "from": "XDisplay*", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-nextevent", "from": "XNextEvent", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-pending", "from": "XPending", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-flush", "from": "XFlush", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-sync", "from": "XSync", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-evq", "from": "XEventsQueued", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-peek", "from": "XPeekEvent", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-putback", "from": "XPutBackEvent", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-filter", "from": "XFilterEvent", "lib": "libX11.so.6", "mode": "lazy_dl" },
+      { "id": "x11-refreshkb", "from": "XRefreshKeyboardMapping", "lib": "libX11.so.6", "mode": "lazy_dl" },
+
+      { "id": "wl-cursor", "from": "wl_cursor_*", "lib": "libwayland-cursor.so.0", "mode": "lazy_dl" },
+      { "id": "wl-egl", "from": "wl_egl_*", "lib": "libwayland-egl.so.1", "mode": "lazy_dl" },
+      { "id": "wl-client", "from": "wl_*", "lib": "libwayland-client.so.0", "mode": "lazy_dl" },
+      { "id": "xkb-common", "from": "xkb_*", "lib": "libxkbcommon.so.0", "mode": "lazy_dl" }
+    ],
+    "verify": {
+      "forbidLibs": [
+        "libOpenGL.so.*",
+        "libGLX.so.*",
+        "libGL.so.*",
+        "libX11.so.*",
+        "libXext.so.*",
+        "libxkbcommon.so.*"
+      ],
+      "severity": "error"
+    }
+  }
+}

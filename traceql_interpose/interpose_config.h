@@ -12,6 +12,7 @@ namespace traceql {
         Direct, ///< Same signature: replace callee directly with `to`.
         Proxy,  ///< Different signature: prepend/append/remap arguments when calling `to`.
         Table,  ///< Indirect dispatch via global function pointer slot `to` (e.g. dlopen table).
+        LazyDl, ///< Per-symbol atomic lazy dlopen/dlsym slot resolved via `to` (default: tq_prov_dl_resolve_slot).
     };
 
     struct InterposeArgSpec {
@@ -26,9 +27,11 @@ namespace traceql {
 
     struct InterposeRewriteRule {
         std::string id;
-        std::string from;        ///< Raw/mangled name, demangled name, or glob (`*`, `?`).
-        std::string to;          ///< Provider symbol (Direct/Proxy) or global fn-ptr symbol (Table).
-        std::string provider;    ///< Optional hint path (e.g. `runtime/adapter.cpp`) for diagnostics/docs.
+        std::string from;                       ///< Raw/mangled name, demangled name, or glob (`*`, `?`).
+        std::string to;                         ///< Provider symbol (Direct/Proxy/LazyDl resolver) or global fn-ptr slot (Table, supports `{symbol}`).
+        std::string library;                    ///< Primary shared library name for `LazyDl` (e.g. `libOpenGL.so.0`).
+        std::vector<std::string> fallback_libs; ///< Optional fallback library names for `LazyDl` (e.g. `libGL.so.1`).
+        std::string provider;                   ///< Optional hint path (e.g. `runtime/adapter.cpp`) for diagnostics/docs.
         InterposeMode mode{InterposeMode::Direct};
         std::vector<InterposeArgSpec> prepend_args;
         std::vector<InterposeArgSpec> append_args;

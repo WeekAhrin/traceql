@@ -354,6 +354,94 @@ target_link_libraries(TraceQLInterpose PUBLIC
     nlohmann_json
 )
 
+# 4c. Modular freestanding CRT/math/syscall/C++ providers (one module per domain/OS)
+set(_tq_prov_flags -ffreestanding -fno-builtin -fno-stack-protector -O3)
+
+add_library(TraceQLProvidersBase STATIC
+    traceql_interpose/providers/base/stack_scrub.c
+    traceql_interpose/providers/base/crt_start_linux.c
+)
+target_include_directories(TraceQLProvidersBase PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_options(TraceQLProvidersBase PRIVATE ${_tq_prov_flags})
+
+add_library(TraceQLProvidersMem STATIC
+    traceql_interpose/providers/mem/memset.c
+    traceql_interpose/providers/mem/memcpy.c
+    traceql_interpose/providers/mem/memcmp.c
+)
+target_include_directories(TraceQLProvidersMem PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_options(TraceQLProvidersMem PRIVATE ${_tq_prov_flags})
+
+add_library(TraceQLProvidersStr STATIC
+    traceql_interpose/providers/str/strlen.c
+    traceql_interpose/providers/str/strcmp.c
+)
+target_include_directories(TraceQLProvidersStr PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_options(TraceQLProvidersStr PRIVATE ${_tq_prov_flags})
+
+add_library(TraceQLProvidersMath STATIC
+    traceql_interpose/providers/math/fmod.c
+    traceql_interpose/providers/math/rounding.c
+    traceql_interpose/providers/math/sqrt.c
+    traceql_interpose/providers/math/trig.c
+    traceql_interpose/providers/math/exp_log.c
+)
+target_include_directories(TraceQLProvidersMath PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_options(TraceQLProvidersMath PRIVATE ${_tq_prov_flags})
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(TraceQLProvidersOs STATIC
+        traceql_interpose/providers/os/linux/io.c
+        traceql_interpose/providers/os/linux/proc.c
+        traceql_interpose/providers/os/linux/random.c
+        traceql_interpose/providers/os/linux/time.c
+        traceql_interpose/providers/os/linux/mmap.c
+    )
+elseif(WIN32)
+    add_library(TraceQLProvidersOs STATIC
+        traceql_interpose/providers/os/windows/peb_debug.c
+    )
+else()
+    add_library(TraceQLProvidersOs INTERFACE)
+endif()
+if(NOT TARGET TraceQLProvidersOs OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+    target_include_directories(TraceQLProvidersOs PUBLIC ${TRACEQL_INCLUDE_DIRS})
+    target_compile_options(TraceQLProvidersOs PRIVATE ${_tq_prov_flags})
+    target_link_libraries(TraceQLProvidersOs PUBLIC TraceQLProvidersBase)
+endif()
+
+add_library(TraceQLProvidersCxx STATIC
+    traceql_interpose/providers/cxx/throw_stubs.cpp
+    traceql_interpose/providers/cxx/unwind_stub.cpp
+    traceql_interpose/providers/cxx/guards.cpp
+    traceql_interpose/providers/cxx/chrono_linux.cpp
+    traceql_interpose/providers/cxx/alloc_mmap.cpp
+)
+target_include_directories(TraceQLProvidersCxx PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_options(TraceQLProvidersCxx PRIVATE ${_tq_prov_flags} -fno-exceptions -fno-rtti)
+target_link_libraries(TraceQLProvidersCxx PUBLIC TraceQLProvidersOs)
+
+# Optional lazy dynamic-library loader for OpenGL/GLX/EGL/X11/Wayland/xkbcommon.
+# Kept separate from freestanding `TraceQLProviders` so zero-DT_NEEDED targets stay clean.
+add_library(TraceQLProvidersGfx STATIC
+    traceql_interpose/providers/gfx/dl_loader.c
+)
+target_include_directories(TraceQLProvidersGfx PUBLIC ${TRACEQL_INCLUDE_DIRS})
+target_compile_options(TraceQLProvidersGfx PRIVATE -O3)
+if(NOT WIN32)
+    target_link_libraries(TraceQLProvidersGfx PUBLIC ${CMAKE_DL_LIBS})
+endif()
+
+add_library(TraceQLProviders INTERFACE)
+target_link_libraries(TraceQLProviders INTERFACE
+    TraceQLProvidersBase
+    TraceQLProvidersMem
+    TraceQLProvidersStr
+    TraceQLProvidersMath
+    TraceQLProvidersOs
+    TraceQLProvidersCxx
+)
+
 add_library(TraceQLIR SHARED
     traceql_interpose/ir_interpose_pass.cpp
     traceql_ir/ir_abi_rules.cpp
@@ -449,6 +537,9 @@ target_link_libraries(traceql PRIVATE
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../forma/third_party/googletest/CMakeLists.txt")
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../forma/third_party/googletest googletest)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../googletest/CMakeLists.txt")
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../googletest googletest)
 else()
     find_package(GTest REQUIRED)
 endif()
@@ -478,6 +569,11 @@ target_link_libraries(test_traceql PRIVATE
     TraceQLPatterns
     TraceQLAggregator
     TraceQLIRCore
+    TraceQLProvidersMem
+    TraceQLProvidersStr
+    TraceQLProvidersMath
+    TraceQLProvidersBase
+    TraceQLProvidersGfx
     GTest::gtest_main
     GTest::gmock
     ${CMAKE_DL_LIBS}

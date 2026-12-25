@@ -26,6 +26,9 @@ namespace traceql {
             if (low == "table" || low == "indirect" || low == "dispatch") {
                 return InterposeMode::Table;
             }
+            if (low == "lazy_dl" || low == "lazydl" || low == "dlopen" || low == "lazy") {
+                return InterposeMode::LazyDl;
+            }
             return InterposeMode::Direct;
         }
 
@@ -138,8 +141,13 @@ namespace traceql {
                 rule.id = item.value("id", "");
                 rule.from = item.value("from", "");
                 rule.to = item.value("to", "");
+                rule.library = item.value("lib", "");
+                readStringVec(item, "fallbackLibs", rule.fallback_libs);
                 rule.provider = item.value("provider", "");
                 rule.mode = parseMode(item.value("mode", "direct"));
+                if (rule.mode == InterposeMode::LazyDl && rule.to.empty()) {
+                    rule.to = "tq_prov_dl_resolve_slot";
+                }
                 readArgSpecs(item, "prependArgs", rule.prepend_args);
                 readArgSpecs(item, "appendArgs", rule.append_args);
                 if (item.contains("argMap") && item["argMap"].is_array()) {
@@ -149,7 +157,11 @@ namespace traceql {
                         }
                     }
                 }
-                if (!rule.from.empty() && !rule.to.empty()) {
+                const bool valid_lazy = (rule.mode == InterposeMode::LazyDl && !rule.from.empty() &&
+                                         !rule.library.empty() && !rule.to.empty());
+                const bool valid_other = (rule.mode != InterposeMode::LazyDl && !rule.from.empty() &&
+                                          !rule.to.empty());
+                if (valid_lazy || valid_other) {
                     rewrites.push_back(std::move(rule));
                 }
             }
